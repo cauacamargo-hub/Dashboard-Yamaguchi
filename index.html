@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="theme-color" content="#004080"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<title>Yamaguchi — Controle de Ferramentas</title>
+<meta name="description" content="Dashboard de controle de inventário de ferramentas de usinagem — Yamaguchi"/>
+<link rel="manifest" href="manifest.json"/>
+<link rel="apple-touch-icon" href="assets/img/icon-192.png"/>
+<!-- Fonte Inter — local (offline) -->
+<link rel="stylesheet" href="assets/css/fonts.css"/>
+<!-- Chart.js — local (offline) -->
+<script src="assets/js/chart.umd.min.js"></script>
+<link rel="stylesheet" href="assets/css/style.css"/>
+</head>
+<body>
+
+<!-- ========== BOTÃO HAMBÚRGUER (mobile) ========== -->
+<button class="btn-hamburger" id="btn-hamburger" aria-label="Abrir menu">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+    <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+  </svg>
+</button>
+<!-- Overlay para fechar sidebar no mobile -->
+<div class="sidebar-overlay" id="sidebar-overlay"></div>
+
+<!-- ========== SIDEBAR ========== -->
+<aside class="sidebar" id="sidebar">
+  <div class="sidebar-logo">
+    <img src="assets/img/logo.svg" alt="Yamaguchi"/>
+  </div>
+  <nav class="sidebar-nav">
+    <div class="nav-section-title">Principal</div>
+    <div class="nav-item active" data-page="dashboard">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+      Visão Geral
+      <span class="nav-badge" id="badge-alertas">0</span>
+    </div>
+    <div class="nav-section-title">Estoque</div>
+    <div class="nav-item" data-page="ferramentas">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+      Ferramentas
+    </div>
+    <div class="nav-item" data-page="emuso">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      Em Uso
+      <span class="nav-badge" id="badge-emuso">0</span>
+    </div>
+    <div class="nav-item" data-page="movimentos">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+      Movimentos
+    </div>
+    <div class="nav-section-title">Análise</div>
+    <div class="nav-item" data-page="bi">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="2" x2="12" y2="22"/><polyline points="4 7 12 2 20 7"/><polyline points="4 17 12 22 20 17"/></svg>
+      Analytics
+    </div>
+    <div class="nav-item" data-page="relatorios">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+      Relatórios
+    </div>
+  </nav>
+  <div class="sidebar-footer">v1.1 · Yamaguchi © 2026</div>
+</aside>
+
+<!-- ========== MAIN ========== -->
+<main class="main">
+  <div class="topbar">
+    <div>
+      <div class="topbar-title" id="topbar-title">Visão Geral</div>
+      <div class="topbar-subtitle" id="topbar-subtitle">Resumo do estoque e alertas</div>
+    </div>
+    <div class="topbar-right">
+      <span class="topbar-date" id="topbar-date"></span>
+      <button class="btn-theme-toggle" id="btn-theme-toggle" title="Alternar modo escuro" aria-label="Modo escuro">
+        <svg id="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        <svg id="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="page-content">
+
+    <!-- ===== PÁGINA: DASHBOARD ===== -->
+    <div class="page active" id="page-dashboard">
+      <div class="kpi-grid">
+        <div class="kpi-card" style="--kpi-accent:var(--primary);--kpi-accent-bg:var(--primary-light)">
+          <div class="kpi-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></div>
+          <div class="kpi-info"><div class="kpi-label">Total de Ferramentas</div><div class="kpi-value" id="kpi-total">—</div><div class="kpi-sub">itens cadastrados</div></div>
+        </div>
+        <div class="kpi-card" id="kpi-card-criticos" style="--kpi-accent:var(--danger);--kpi-accent-bg:var(--danger-light)">
+          <div class="kpi-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></div>
+          <div class="kpi-info"><div class="kpi-label">Alertas de Estoque</div><div class="kpi-value" id="kpi-criticos">—</div><div class="kpi-sub">abaixo do mínimo</div></div>
+        </div>
+        <div class="kpi-card" style="--kpi-accent:#7C3AED;--kpi-accent-bg:#EDE9FE">
+          <div class="kpi-icon" style="background:#EDE9FE"><svg viewBox="0 0 24 24" fill="none" stroke="#7C3AED" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
+          <div class="kpi-info"><div class="kpi-label">Movimentos Hoje</div><div class="kpi-value" id="kpi-hoje">—</div><div class="kpi-sub">registros no dia</div></div>
+        </div>
+        <div class="kpi-card" id="kpi-card-emcampo" style="--kpi-accent:#D97706;--kpi-accent-bg:#FEF3C7">
+          <div class="kpi-icon" style="background:#FEF3C7"><svg viewBox="0 0 24 24" fill="none" stroke="#D97706" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
+          <div class="kpi-info"><div class="kpi-label">Em Campo</div><div class="kpi-value" id="kpi-emcampo">—</div><div class="kpi-sub">saídas pendentes</div></div>
+        </div>
+        <div class="kpi-card" style="--kpi-accent:#059669;--kpi-accent-bg:#D1FAE5">
+          <div class="kpi-icon" style="background:#D1FAE5"><svg viewBox="0 0 24 24" fill="none" stroke="#059669" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div>
+          <div class="kpi-info"><div class="kpi-label">Valor do Estoque</div><div class="kpi-value" style="font-size:20px;padding-top:4px" id="kpi-valor">—</div><div class="kpi-sub">custo total estimado</div></div>
+        </div>
+      </div>
+
+      <div class="panel-row">
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>Alertas de Estoque Baixo</div>
+          </div>
+          <div class="panel-body" id="alertas-list" style="max-height:280px;overflow-y:auto;"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>Top Ferramentas Movimentadas</div>
+          </div>
+          <div class="panel-body"><div class="chart-wrap"><canvas id="grafico-movimentos"></canvas></div></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header"><div class="panel-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>Últimas Movimentações</div></div>
+        <div class="panel-body no-pad">
+          <table class="data-table compact">
+            <thead><tr><th>Data/Hora</th><th>Ferramenta</th><th>Tipo</th><th>Qtd</th><th>Responsável</th></tr></thead>
+            <tbody id="ultimos-mov-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== PÁGINA: FERRAMENTAS ===== -->
+    <div class="page" id="page-ferramentas">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="toolbar toolbar-left">
+            <div class="search-box">
+              <svg class="search-box-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input class="form-control" id="busca-ferramenta" placeholder="Buscar por nome, código..." style="padding-left:36px;min-width:220px"/>
+            </div>
+            <select class="form-control" id="filtro-categoria" style="min-width:180px">
+              <option value="">Todas as categorias</option>
+              <option value="torno_conv">Torno Convencional</option>
+              <option value="torno_cnc">Torno CNC</option>
+              <option value="centro_usinagem">Centro de Usinagem</option>
+            </select>
+          </div>
+          <div class="toolbar-right">
+            <button class="btn btn-primary" id="btn-nova-ferramenta">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              Nova Ferramenta
+            </button>
+          </div>
+        </div>
+        <div class="panel-body no-pad">
+          <table class="data-table">
+            <thead>
+              <tr><th>Código</th><th>Nome</th><th>Categoria</th><th>Tipo</th><th>Qtd Atual</th><th>Qtd Mínima</th><th>Custo Unit.</th><th>Status</th><th style="width:80px">Ações</th></tr>
+            </thead>
+            <tbody id="ferramentas-tbody"></tbody>
+          </table>
+          <div class="pagination" id="fer-paginacao"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== PÁGINA: EM USO ===== -->
+    <div class="page" id="page-emuso">
+      <div class="panel mb-24">
+        <div class="panel-header">
+          <div class="panel-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            Ferramentas em Campo
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <span style="font-size:12px;color:var(--text-muted)" id="emuso-count">0 saídas abertas</span>
+            <span class="badge badge-danger" id="emuso-badge-atrasado" style="display:none">0 atrasadas</span>
+          </div>
+        </div>
+        <div class="panel-body no-pad">
+          <table class="data-table">
+            <thead><tr><th>Data Saída</th><th>Ferramenta</th><th>Qtd</th><th>Responsável</th><th>Máquina</th><th>Previsão Retorno</th><th>Status</th><th style="width:120px">Ação</th></tr></thead>
+            <tbody id="emuso-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== PÁGINA: MOVIMENTOS ===== -->
+    <div class="page" id="page-movimentos">
+      <div class="movimentos-grid">
+        <div class="panel" style="position:sticky;top:80px">
+          <div class="panel-header"><div class="panel-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>Registrar Movimento</div></div>
+          <div class="panel-body">
+            <form id="form-movimento" autocomplete="off">
+              <!-- Tipo -->
+              <div class="form-group mb-16">
+                <div class="form-label">Tipo de Movimento <span class="form-required">*</span></div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                  <label style="display:flex;align-items:center;gap:8px;padding:10px 14px;border:1.5px solid var(--border);border-radius:8px;cursor:pointer;font-weight:600;font-size:13px;transition:all .2s" id="lbl-saida">
+                    <input type="radio" name="mov-tipo" value="saida" checked style="accent-color:var(--danger)"/> Saída
+                  </label>
+                  <label style="display:flex;align-items:center;gap:8px;padding:10px 14px;border:1.5px solid var(--border);border-radius:8px;cursor:pointer;font-weight:600;font-size:13px;transition:all .2s" id="lbl-entrada">
+                    <input type="radio" name="mov-tipo" value="entrada" style="accent-color:var(--success)"/> Entrada
+                  </label>
+                </div>
+              </div>
+              <!-- Ferramenta -->
+              <div class="form-group mb-16">
+                <label class="form-label" for="mov-ferramenta">Ferramenta <span class="form-required">*</span></label>
+                <select class="form-control" id="mov-ferramenta" required></select>
+                <div class="form-hint" id="mov-estoque-info"></div>
+              </div>
+              <!-- Quantidade -->
+              <div class="form-group mb-16">
+                <label class="form-label" for="mov-quantidade">Quantidade <span class="form-required">*</span></label>
+                <input class="form-control" type="number" id="mov-quantidade" min="1" step="1" placeholder="0" required/>
+              </div>
+              <!-- Responsável -->
+              <div class="form-group mb-16">
+                <label class="form-label" for="mov-responsavel">Responsável <span class="form-required">*</span></label>
+                <input class="form-control" type="text" id="mov-responsavel" placeholder="Nome de quem retirou/devolveu" required/>
+              </div>
+              <!-- Máquina (saída) -->
+              <div class="form-group mb-16" id="grp-maquina">
+                <label class="form-label" for="mov-maquina">Máquina Destino</label>
+                <input class="form-control" type="text" id="mov-maquina" placeholder="Ex: Torno CNC #2, Centro #1"/>
+              </div>
+              <!-- Retorno previsto (saída) -->
+              <div class="form-group mb-16" id="grp-retorno">
+                <label class="form-label" for="mov-retorno">Previsão de Retorno</label>
+                <input class="form-control" type="date" id="mov-retorno"/>
+              </div>
+              <!-- Observações -->
+              <div class="form-group mb-16">
+                <label class="form-label" for="mov-obs">Observações</label>
+                <textarea class="form-control" id="mov-obs" rows="2" placeholder="Opcional..."></textarea>
+              </div>
+              <button type="submit" class="btn btn-danger w-full" id="btn-registrar-mov">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+                Registrar Saída
+              </button>
+              <button type="button" class="btn btn-ghost w-full" id="btn-limpar-mov" style="margin-top:8px">Limpar</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header"><div class="panel-title">Movimentos Recentes</div></div>
+          <div class="panel-body no-pad">
+            <table class="data-table compact">
+              <thead><tr><th>Data/Hora</th><th>Ferramenta</th><th>Tipo</th><th>Qtd</th><th>Responsável</th><th>Máquina</th></tr></thead>
+              <tbody id="mov-recentes-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== PÁGINA: RELATÓRIOS ===== -->
+    <div class="page" id="page-relatorios">
+      <div class="panel mb-24">
+        <div class="panel-header">
+          <div class="toolbar" style="width:100%;flex-wrap:wrap;gap:10px">
+            <div class="search-box" style="flex:1;min-width:180px">
+              <svg class="search-box-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input class="form-control" id="rel-busca" placeholder="Buscar ferramenta, responsável..." style="padding-left:36px"/>
+            </div>
+            <select class="form-control" id="rel-tipo" style="min-width:130px">
+              <option value="">Entrada + Saída</option>
+              <option value="entrada">Entradas</option>
+              <option value="saida">Saídas</option>
+            </select>
+            <input class="form-control" type="date" id="rel-data-ini" title="Data inicial" style="min-width:140px"/>
+            <input class="form-control" type="date" id="rel-data-fim" title="Data final" style="min-width:140px"/>
+            <button class="btn btn-ghost btn-sm" id="btn-limpar-filtros">Limpar</button>
+          </div>
+        </div>
+        <div class="panel-header" style="border-top:none;padding-top:0;flex-wrap:wrap;gap:10px">
+          <span style="font-size:12px;color:var(--text-muted)" id="rel-count">0 registros</span>
+          <div style="display:flex;gap:8px;margin-left:auto">
+            <button class="btn btn-outline btn-sm" id="btn-exportar-csv">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Exportar CSV
+            </button>
+            <button class="btn btn-primary btn-sm" id="btn-exportar-json">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Backup JSON
+            </button>
+            <button class="btn btn-ghost btn-sm" id="btn-importar-json">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 5 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Importar
+            </button>
+            <input type="file" id="input-importar" accept=".json" style="display:none"/>
+          </div>
+        </div>
+        <div class="panel-body no-pad">
+          <table class="data-table">
+            <thead><tr><th>Data/Hora</th><th>Código</th><th>Ferramenta</th><th>Tipo</th><th class="text-center">Qtd</th><th>Responsável</th><th>Máquina</th><th>Obs.</th></tr></thead>
+            <tbody id="rel-tbody"></tbody>
+          </table>
+        </div><!-- /panel-body -->
+        <div class="pagination" id="rel-paginacao"></div>
+      </div>
+    </div>
+
+
+
+    <!-- ===== PÁGINA: ANALYTICS (BI) ===== -->
+    <div class="page" id="page-bi">
+
+      <!-- KPIs -->
+      <div id="bi-kpis" class="mb-24"></div>
+
+      <!-- Linha 1: Top Ferramentas + Uso por Categoria -->
+      <div class="panel-row" style="margin-bottom:24px">
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              Top Ferramentas por Volume
+            </div>
+          </div>
+          <div class="panel-body" id="bi-chart-top-ferramentas">
+            <div class="chart-wrap" style="height:280px"><canvas id="bi-ctx-top-ferramentas"></canvas></div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2a10 10 0 0 1 7.07 17.07"/></svg>
+              Uso por Categoria de Máquina
+            </div>
+          </div>
+          <div class="panel-body" id="bi-chart-uso-categoria">
+            <div class="chart-wrap" style="height:280px"><canvas id="bi-ctx-uso-categoria"></canvas></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Linha 2: Tendência 30 Dias (largura total) -->
+      <div class="panel" style="margin-bottom:24px">
+        <div class="panel-header">
+          <div class="panel-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 17 9 11 13 15 21 7"/></svg>
+            Tendência de Movimentos — Últimos 30 Dias
+          </div>
+          <button class="btn btn-outline btn-sm" onclick="DashboardBI.exportarCSV()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Exportar CSV
+          </button>
+        </div>
+        <div class="panel-body" id="bi-chart-tendencia-30dias">
+          <div class="chart-wrap" style="height:200px"><canvas id="bi-ctx-tendencia-30dias"></canvas></div>
+        </div>
+      </div>
+
+      <!-- Linha 3: Heatmap de Horas -->
+      <div class="panel" style="margin-bottom:24px">
+        <div class="panel-header">
+          <div class="panel-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>
+            Atividade por Hora do Dia (Heatmap)
+          </div>
+        </div>
+        <div class="panel-body" id="bi-heatmap-horas"></div>
+      </div>
+
+      <!-- Linha 4: Fornecedores + Máquinas -->
+      <div class="panel-row" style="margin-bottom:24px">
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              Fornecedores — Análise de Estoque
+            </div>
+          </div>
+          <div class="panel-body no-pad">
+            <table class="data-table compact">
+              <thead><tr><th>Fornecedor</th><th class="text-center">Itens</th><th class="text-right">Valor</th><th class="text-center">Méd.</th></tr></thead>
+              <tbody id="bi-table-fornecedores-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M8 12h8M12 8v8"/></svg>
+              Máquinas — Top 10 por Consumo
+            </div>
+          </div>
+          <div class="panel-body no-pad">
+            <table class="data-table compact">
+              <thead><tr><th>Máquina</th><th class="text-right">Qtd Consumida</th></tr></thead>
+              <tbody id="bi-table-maquinas-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Linha 5: Análise de Custos -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            Análise de Custos do Estoque
+          </div>
+        </div>
+        <div class="panel-body" id="bi-analise-custos"></div>
+      </div>
+
+    </div><!-- /page-bi -->
+
+    </div><!-- /page-content -->
+</main>
+
+<!-- ========== MODAL: FERRAMENTA ========== -->
+<div class="modal-overlay" id="overlay-ferramenta">
+  <div class="modal modal-lg">
+    <div class="modal-header">
+      <div class="modal-title" id="modal-ferramenta-title">Nova Ferramenta</div>
+      <button class="modal-close" id="btn-fechar-modal-fer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <form id="form-ferramenta" autocomplete="off">
+        <div class="form-grid form-grid-2" style="gap:16px">
+          <div class="form-group">
+            <label class="form-label" for="fer-codigo">Código <span class="form-required">*</span></label>
+            <input class="form-control" type="text" id="fer-codigo" placeholder="Ex: INS-001" required/>
+            <div class="form-hint">Único por ferramenta. Será convertido para maiúsculas.</div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="fer-nome">Nome <span class="form-required">*</span></label>
+            <input class="form-control" type="text" id="fer-nome" placeholder="Ex: Inserto WNMG 080408" required/>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="fer-categoria">Categoria <span class="form-required">*</span></label>
+            <select class="form-control" id="fer-categoria" required>
+              <option value="">Selecione...</option>
+              <option value="torno_conv">Torno Convencional</option>
+              <option value="torno_cnc">Torno CNC</option>
+              <option value="centro_usinagem">Centro de Usinagem</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="fer-tipo">Tipo <span class="form-required">*</span></label>
+            <select class="form-control" id="fer-tipo" required>
+              <option value="">Selecione...</option>
+              <option value="inserto">Inserto</option>
+              <option value="broca">Broca</option>
+              <option value="fresa">Fresa</option>
+              <option value="macho">Macho/Tap</option>
+              <option value="fluido">Fluido</option>
+              <option value="instrumento">Instrumento de Medição</option>
+              <option value="outro">Outro</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="fer-unidade">Unidade <span class="form-required">*</span></label>
+            <select class="form-control" id="fer-unidade">
+              <option value="un">Unidade (un)</option>
+              <option value="litro">Litro</option>
+              <option value="kg">Quilograma (kg)</option>
+              <option value="m">Metro (m)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="fer-fornecedor">Fornecedor</label>
+            <input class="form-control" type="text" id="fer-fornecedor" placeholder="Ex: Sandvik, Iscar..."/>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="fer-qtd-atual">Quantidade Atual <span class="form-required">*</span></label>
+            <input class="form-control" type="number" id="fer-qtd-atual" min="0" placeholder="0" required/>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="fer-qtd-min">Quantidade Mínima <span class="form-required">*</span></label>
+            <input class="form-control" type="number" id="fer-qtd-min" min="0" placeholder="0" required/>
+            <div class="form-hint">Alerta será exibido quando atingir este nível.</div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="fer-custo">Custo Unitário (R$)</label>
+            <input class="form-control" type="number" id="fer-custo" min="0" step="0.01" placeholder="0,00"/>
+            <div class="form-hint">Usado para calcular o valor total do estoque.</div>
+          </div>
+          <div class="form-group" style="grid-column:1/-1">
+            <label class="form-label" for="fer-obs">Observações</label>
+            <textarea class="form-control" id="fer-obs" rows="2" placeholder="Especificações, notas técnicas..."></textarea>
+          </div>
+        </div>
+        <div class="form-actions" style="margin-top:16px">
+          <button type="button" class="btn btn-ghost" id="btn-cancelar-fer" onclick="Ferramentas.fecharModal()">Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="btn-salvar-fer">Salvar Ferramenta</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ========== MODAL: INPUT DE TEXTO ========== -->
+<div class="modal-overlay" id="modal-input-texto">
+  <div class="modal" style="max-width:420px">
+    <div class="modal-header">
+      <div class="modal-title" id="modal-input-title">Informar dado</div>
+    </div>
+    <div class="modal-body">
+      <p id="modal-input-label" style="color:var(--text-secondary);margin-bottom:12px;font-size:13px"></p>
+      <input class="form-control" type="text" id="modal-input-field" placeholder="" />
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" id="modal-input-cancel">Cancelar</button>
+      <button class="btn btn-primary" id="modal-input-ok">Confirmar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== MODAL: CONFIRMAÇÃO ========== -->
+<div class="modal-overlay" id="modal-confirm">
+  <div class="modal" style="max-width:420px">
+    <div class="modal-header">
+      <div class="modal-title" id="confirm-title">Confirmar Ação</div>
+    </div>
+    <div class="modal-body">
+      <p id="confirm-msg" style="color:var(--text-secondary);line-height:1.6"></p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" id="confirm-cancel">Cancelar</button>
+      <button class="btn btn-danger" id="confirm-btn">Confirmar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== TOAST CONTAINER ========== -->
+<div class="toast-container" id="toast-container"></div>
+
+<!-- ========== SCRIPTS ========== -->
+<script src="assets/js/db.js"></script>
+<script src="assets/js/app.js"></script>
+<script src="assets/js/dashboard.js"></script>
+<script src="assets/js/ferramentas.js"></script>
+<script src="assets/js/movimentos.js"></script>
+<script src="assets/js/relatorios.js"></script>
+<script src="assets/js/emuso.js"></script>
+<script src="assets/js/bi.js"></script>
+<script src="assets/js/dashboard-bi.js"></script>
+</body>
+</html>

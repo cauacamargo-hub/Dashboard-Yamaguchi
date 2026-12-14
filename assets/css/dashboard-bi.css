@@ -1,0 +1,300 @@
+/**
+ * dashboard-bi.css — BI Dashboard Styles
+ */
+
+/* ============================================================
+   KPI CARDS
+   ============================================================ */
+
+.kpi-grid-bi {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 16px;
+    margin-bottom: 32px;
+}
+
+.kpi-card-bi {
+    background: var(--surface);
+    border-radius: var(--radius);
+    padding: 20px;
+    box-shadow: var(--shadow-sm);
+    border-left: 4px solid var(--accent, var(--primary));
+    transition: all 0.2s ease;
+}
+
+.kpi-card-bi:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+}
+
+.kpi-card-bi .kpi-label {
+    font-size: 11px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 8px;
+    font-weight: 600;
+}
+
+.kpi-card-bi .kpi-value {
+    font-size: 32px;
+    font-weight: 800;
+    color: var(--text);
+    margin-bottom: 6px;
+    line-height: 1;
+}
+
+.kpi-card-bi .kpi-sub {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+/* ============================================================
+   CHARTS CONTAINER
+   ============================================================ */
+
+.bi-chart-container {
+    background: var(--surface);
+    border-radius: var(--radius);
+    padding: 20px;
+    margin-bottom: 24px;
+    box-shadow: var(--shadow-sm);
+}
+
+.bi-chart-title {
+    font-weight: 600;
+    font-size: 13px;
+    margin-bottom: 16px;
+    color: var(--text);
+    text-transform: capitalize;
+}
+
+.bi-chart-container canvas {
+    max-height: 300px;
+    min-height: 250px;
+}
+
+/* ============================================================
+   HEATMAP
+   ============================================================ */
+
+.heatmap-container {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(60px, 1fr));
+    gap: 6px;
+}
+
+.heatmap-cell {
+    aspect-ratio: 1;
+    cursor: pointer;
+    transition: all 0.1s ease;
+    box-shadow: var(--shadow-sm);
+}
+
+.heatmap-cell:hover {
+    transform: scale(1.08);
+    box-shadow: var(--shadow-md);
+    z-index: 10;
+}
+
+/* ============================================================
+   TABLES
+   ============================================================ */
+
+.bi-table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--surface);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+
+.bi-table thead {
+    background: var(--primary-light);
+    font-weight: 600;
+    font-size: 11px;
+    color: var(--primary);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.bi-table th {
+    padding: 12px 16px;
+    text-align: left;
+}
+
+.bi-table td {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+}
+
+.bi-table tbody tr {
+    transition: background 0.15s ease;
+}
+
+.bi-table tbody tr:hover {
+    background: rgba(0, 64, 128, 0.05);
+    cursor: pointer;
+}
+
+.bi-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+/* ============================================================
+   ANALYSIS CARDS
+   ============================================================ */
+
+.analise-custos-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 16px;
+    margin-top: 16px;
+}
+
+.analise-card {
+    background: linear-gradient(135deg, var(--primary-light) 0%, rgba(0, 64, 128, 0.08) 100%);
+    padding: 18px;
+    border-radius: var(--radius);
+    text-align: center;
+    border: 1px solid var(--border);
+}
+
+.analise-card .label {
+    font-size: 11px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 10px;
+    font-weight: 600;
+}
+
+.analise-card .valor {
+    font-size: 24px;
+    font-weight: 800;
+    color: var(--primary);
+}
+
+/* ============================================================
+   EXPORT BUTTONS
+   ============================================================ */
+
+.bi-export-buttons {
+    display: flex;
+    gap: 8px;
+    margin-top: 24px;
+    flex-wrap: wrap;
+}
+
+.bi-export-buttons .btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    padding: 10px 16px;
+}
+
+/* ============================================================
+   EMPTY STATE
+   ============================================================ */
+
+.bi-empty-state {
+    text-align: center;
+    padding: 40px 20px;
+    color: var(--text-muted);
+}
+
+.bi-empty-state svg {
+    width: 48px;
+    height: 48px;
+    margin-bottom: 16px;
+    opacity: 0.5;
+}
+
+.bi-empty-state-title {
+    font-weight: 600;
+    margin-bottom: 8px;
+    color: var(--text);
+}
+
+.bi-empty-state-sub {
+    font-size: 12px;
+}
+
+/* ============================================================
+   RESPONSIVE DESIGN
+   ============================================================ */
+
+@media (max-width: 1200px) {
+    .kpi-grid-bi {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+@media (max-width: 768px) {
+    .kpi-grid-bi {
+        grid-template-columns: 1fr;
+    }
+
+    .bi-chart-container {
+        padding: 16px;
+    }
+
+    .bi-chart-container canvas {
+        max-height: 240px;
+        min-height: 200px;
+    }
+
+    .heatmap-container {
+        grid-template-columns: repeat(8, 1fr);
+    }
+
+    .bi-table {
+        font-size: 12px;
+    }
+
+    .bi-table th,
+    .bi-table td {
+        padding: 8px 12px;
+    }
+
+    .analise-custos-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 480px) {
+    .heatmap-container {
+        grid-template-columns: repeat(6, 1fr);
+    }
+
+    .kpi-card-bi .kpi-value {
+        font-size: 24px;
+    }
+
+    .bi-export-buttons {
+        flex-direction: column;
+    }
+
+    .bi-export-buttons .btn {
+        width: 100%;
+        justify-content: center;
+    }
+}
+
+/* ============================================================
+   DARK MODE ADJUSTMENTS
+   ============================================================ */
+
+[data-theme="dark"] .kpi-card-bi:hover {
+    box-shadow: var(--shadow-md);
+}
+
+[data-theme="dark"] .bi-table thead {
+    background: var(--primary-light);
+}
+
+[data-theme="dark"] .analise-card {
+    background: linear-gradient(135deg, rgba(0, 64, 128, 0.15) 0%, rgba(0, 64, 128, 0.05) 100%);
+}
