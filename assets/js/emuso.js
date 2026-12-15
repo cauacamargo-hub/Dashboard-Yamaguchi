@@ -175,19 +175,20 @@ window.EmUso = {
             : 'Em Uso');
     },
 
-    /** Registra uma entrada pela fila de devoluções da ferramenta. */
+    /** Registra uma devolução parcial ou total para a retirada selecionada. */
     async registrarDevolucao(saida, ferramenta, ultimoMovimentoId) {
         if (_registrandoDevolucao || !Acesso.podeGravar()) return;
         const sessao = Acesso.sessao();
         _registrandoDevolucao = true;
         const nome = saida.ferramenta_nome || ferramenta.nome;
         try {
-            const ok = await confirmar(
+            const devolucao = await confirmar(
                 'Registrar Devolução',
-                `Devolver ${saida.quantidade} ${ferramenta.unidade} de "${nome}"? A entrada será aplicada às saídas mais antigas desta ferramenta.`,
-                'Registrar Entrada'
+                'Retirada #' + saida.id + ' de "' + nome + '" por ' + saida.responsavel +
+                    '. Saldo pendente: ' + saida.quantidade + ' ' + ferramenta.unidade + '.',
+                'Continuar', null, saida.quantidade
             );
-            if (!ok || sessao !== Acesso.sessao()) return;
+            if (!devolucao || sessao !== Acesso.sessao()) return;
 
             const responsavel = await solicitarTexto(
                 'Responsável pela Devolução',
@@ -199,7 +200,8 @@ window.EmUso = {
             await DB.adicionarMovimento({
                 ferramenta_id: ferramenta.id,
                 tipo: 'entrada',
-                quantidade: saida.quantidade,
+                ...devolucao,
+                saida_id: saida.id,
                 responsavel,
                 maquina_destino: '',
                 previsao_retorno: '',

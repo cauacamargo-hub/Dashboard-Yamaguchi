@@ -20,10 +20,11 @@ YAMAGUCHI DASHBOARD — GUIA RÁPIDO DO PILOTO
    Administrador: use a senha para gerenciar o prazo do encarregado, corrigir o
    relógio ou alterar a senha administrativa.
 
-   Durante o piloto, confira Em Uso com o controle paralelo de retiradas. O
-   painel usa as entradas para baixar as retiradas mais antigas da ferramenta,
-   inclusive quando a entrada veio de uma compra. Confira a pendência e a
-   máquina após devoluções fora de ordem.
+   Use Reposição em Movimentos para compras. Em Em Uso, escolha a retirada e
+   informe a quantidade devolvida e a referência. Use uma referência única
+   por operação. Após interrupção, procure essa referência em Relatórios e,
+   se precisar reenviar, use a mesma referência. Ajustar a quantidade no
+   cadastro exige responsável e motivo e gera um registro em Relatórios.
 
 3. Fazer e restaurar backup
    Em Relatórios, clique em Backup JSON, confira o download e guarde uma cópia
@@ -32,8 +33,9 @@ YAMAGUCHI DASHBOARD — GUIA RÁPIDO DO PILOTO
    Para recuperar estoque e histórico, use o JSON.
 
    Com o Encarregado ativo, abra Relatórios → Importar e confira as
-   contagens. Se já houver dados no painel, baixe o backup atual e confirme
-   que o arquivo foi salvo. A restauração substitui o estoque e o histórico.
+   contagens. Se já houver dados no painel, baixe o backup atual, use Conferir
+   arquivo salvo e selecione essa cópia. A restauração substitui o estoque e
+   o histórico depois da conferência.
    Confira a base após a operação. Perfis, senhas e prazos pertencem à
    instalação e não fazem parte do JSON.
 

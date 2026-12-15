@@ -337,7 +337,7 @@ function solicitarTexto(titulo, instrucao = '', placeholder = '') {
 }
 
 /** Retorna true ao confirmar, ou false ao cancelar. */
-function confirmar(titulo, mensagem, txtConfirmar = 'Confirmar', baixarBackup) {
+function confirmar(titulo, mensagem, txtConfirmar = 'Confirmar', copia, limiteQuantidade) {
     const overlay = document.getElementById('modal-confirm');
     if (overlay.open) return Promise.resolve(false);
     const botao = document.getElementById('confirm-btn');
@@ -345,28 +345,61 @@ function confirmar(titulo, mensagem, txtConfirmar = 'Confirmar', baixarBackup) {
     document.getElementById('confirm-title').textContent = titulo;
     document.getElementById('confirm-msg').textContent = mensagem;
     botao.textContent = txtConfirmar;
-    backup.hidden = !baixarBackup;
+    const verificar = document.getElementById('confirm-verificar');
+    const status = document.getElementById('confirm-backup-status');
+    backup.hidden = !copia;
+    verificar.hidden = !copia;
+    status.hidden = !copia;
+    status.textContent = '';
     const verificacao = document.getElementById('confirm-backup-verificado');
-    const caixa = verificacao.querySelector('input');
-    verificacao.hidden = !baixarBackup;
-    caixa.checked = false;
-    caixa.disabled = Boolean(baixarBackup);
-    botao.disabled = Boolean(baixarBackup);
-    caixa.onchange = () => { botao.disabled = !caixa.checked; };
-    backup.onclick = baixarBackup ? () => {
+    verificacao.value = '';
+    verificar.onclick = () => verificacao.click();
+    const grupoQuantidade = document.getElementById('confirm-quantidade');
+    const quantidade = document.getElementById('confirm-quantidade-valor');
+    const referencia = document.getElementById('confirm-referencia');
+    grupoQuantidade.hidden = limiteQuantidade === undefined;
+    quantidade.max = limiteQuantidade ?? '';
+    quantidade.value = limiteQuantidade ?? '';
+    referencia.value = '';
+    const conferirQuantidade = () => {
+        botao.disabled = !quantidade.value || !quantidade.validity.valid || !referencia.value.trim();
+    };
+    quantidade.oninput = referencia.oninput = limiteQuantidade === undefined ? null : conferirQuantidade;
+    botao.disabled = Boolean(copia);
+    if (limiteQuantidade !== undefined) conferirQuantidade();
+    let verificarVersao = 0;
+    verificacao.onchange = async () => {
+        const versao = ++verificarVersao;
+        const arquivo = verificacao.files[0];
+        verificacao.value = '';
+        botao.disabled = true;
+        let igual = false;
         try {
-            baixarBackup();
-            caixa.disabled = false;
-            caixa.focus();
+            igual = Boolean(arquivo && copia && await arquivo.text() === copia.texto);
+        } catch {
+            // Arquivo ilegível não permite sobrescrever o inventário.
+        }
+        if (versao !== verificarVersao || !overlay.open) return;
+        botao.disabled = !igual;
+        status.textContent = igual ? 'Cópia do inventário atual conferida.' :
+            'O arquivo não corresponde à cópia atual. Baixe e selecione novamente o JSON salvo.';
+    };
+    backup.onclick = copia ? () => {
+        try {
+            baixarArquivo(new Blob([copia.texto], { type: 'application/json' }), copia.nome);
+            if (botao.disabled) status.textContent = 'Após salvar, selecione o arquivo em Conferir arquivo salvo.';
         } catch (err) {
             mostrarErroGranular(err, 'relatorios-exportar-json');
         }
     } : null;
     return abrirDialogo(overlay, {
         confirmar: botao, cancelar: document.getElementById('confirm-cancel'),
-    }).finally(() => {
+    }).then(ok => ok && limiteQuantidade !== undefined
+        ? { quantidade: quantidade.valueAsNumber, referencia: referencia.value }
+        : ok).finally(() => {
+        verificarVersao++;
         backup.onclick = null;
-        caixa.onchange = null;
+        verificar.onclick = verificacao.onchange = quantidade.oninput = referencia.oninput = null;
     });
 }
 
@@ -605,10 +638,15 @@ function badgeEstoque(f) {
     return `<span class="badge badge-ok"><span class="badge-dot"></span>Normal</span>`;
 }
 
-function preencherBadgeMovimento(badge, tipo) {
-    const entrada = tipo === 'entrada';
+function rotuloMovimento({ tipo, natureza }) {
+    return { reposicao: 'Reposição', devolucao: 'Devolução', ajuste: 'Ajuste' }[natureza]
+        || (tipo === 'entrada' ? 'Entrada' : 'Saída');
+}
+
+function preencherBadgeMovimento(badge, movimento) {
+    const entrada = movimento.tipo === 'entrada';
     badge.classList.add(entrada ? 'badge-entrada' : 'badge-saida');
-    badge.append(entrada ? 'Entrada' : 'Saída');
+    badge.append(rotuloMovimento(movimento));
 }
 
 /** Atualiza o badge de alerta na sidebar */
