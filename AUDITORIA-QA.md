@@ -197,3 +197,18 @@ node tests/browser-smoke.mjs 'C:/Program Files (x86)/Microsoft/Edge/Application/
 - Filtrar históricos grandes via índices e cursores do IndexedDB e calcular resumos em um worker quando o volume justificar. Relatórios e Analytics hoje carregam todo o histórico em memória. Medir no computador mais antigo usado na oficina antes de definir uma meta de volume.
 - Definir quais métricas podem somar movimentações e apresentar totais separados quando houver unidades incompatíveis, como peças, litros e quilos.
 - Automatizar a conferência dos arquivos do service worker a cada versão. Documentar a recuperação da PWA hospedada quando uma atualização precisar ser revertida.
+
+## Piloto offline no Firefox e no Opera One
+
+Em 15/12/2026, o roteiro automatizado passou no Firefox **162.0** do Playwright e no Opera One **142.0.6098.32** (Chromium **159.0.8154.59**). O teste abriu `index.html` via `file://` em perfis descartáveis, com a conexão do contexto desativada antes da abertura. A página fez zero requisições HTTP(S).
+
+- O teste confirmou gravação ativa um milissegundo antes do limite e bloqueio no vencimento simulado. Os dois perfis consultaram o histórico e baixaram CSV e JSON `1.0` após vencer. A importação ficou oculta para ambos e a tentativa de restauração do administrador vencido foi recusada também pela camada de dados.
+- Após renovar apenas o administrador, o teste alterou o saldo de 3 para 8, baixou e confirmou a salvaguarda e restaurou o JSON baixado durante o vencimento. Após recarregar offline, a base tinha saldo 3, os mesmos IDs e dois movimentos. As credenciais e as datas permaneceram válidas, com o encarregado ainda vencido.
+- No Firefox, a suíte de regressão a 320 px também passou com edição de ferramenta, saída até saldo zero, CSV e cancelamento e restauração vazia persistente após recarga.
+
+Para repetir, use uma instalação de teste do Playwright com Firefox disponível e, para o Opera, passe o caminho do executável do Opera One como segundo argumento:
+
+```powershell
+node tests/piloto-offline.mjs 'C:/caminho/para/node_modules/playwright-core'
+node tests/piloto-offline.mjs 'C:/caminho/para/node_modules/playwright-core' 'C:/caminho/para/Opera/opera.exe'
+```

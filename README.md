@@ -8,12 +8,28 @@ Aplicação portátil de inventário para ferramentas de usinagem (tornos conven
 
 ## Como Usar
 
-1. **Copie** a pasta `DashboardYamaguchi/` para qualquer local (USB, HD, rede local)
-2. **Abra** o arquivo `index.html` em um navegador moderno (Chrome, Edge, Firefox)
-3. Na **primeira execução**, dados de demonstração são carregados automaticamente
-4. Todos os dados ficam salvos no **IndexedDB** do navegador local
+Para entregar ao cliente, inclua o [guia rápido do piloto](GUIA-DO-PILOTO.txt) junto com a pasta do painel.
 
-> Os dados ficam vinculados ao perfil e à origem aberta no navegador. Gere um **Backup JSON** antes de trocar de navegador, mudar de origem ou limpar os dados do site. Para restaurar, use **Relatórios → Importar**.
+1. **Copie** a pasta `DashboardYamaguchi/` para qualquer local (USB, HD, rede local)
+2. **Abra** o arquivo `index.html` em um navegador moderno (Chrome, Edge, Firefox ou Opera One)
+3. Na primeira execução, o proprietário escolhe **Configurar instalação** ou **Restaurar backup**, configura senhas diferentes para os dois perfis e guarda o código de recuperação fora do posto.
+4. Entre como **Administrador** para restaurar uma base ou como **Encarregado** para registrar a operação. Os dados ficam no **IndexedDB** do perfil e da origem usados.
+5. Para experimentar com dados fictícios, o administrador pode escolher **Administrar → Carregar demonstração em base nova**. Essa opção exige uma base nova e nunca restaurada.
+
+> Os dados ficam vinculados ao perfil e à origem aberta no navegador. Gere um **Backup JSON** antes de trocar de navegador, mudar de origem ou limpar os dados do site. Para restaurar, entre como administrador com período ativo e use **Relatórios → Importar**.
+
+---
+
+## Acesso e piloto de 30 dias
+
+- **Encarregado** consulta e exporta dados. Durante o período ativo, cadastra ferramentas com saldo zero, edita dados do cadastro e registra entradas, saídas e devoluções. Para lançar o saldo inicial, registre uma entrada.
+- **Administrador** também pode ajustar diretamente o saldo, excluir cadastros sem saídas em aberto e restaurar JSON. Alterações diretas de saldo são restritas a esse perfil. Use as movimentações quando precisar de um lançamento no histórico.
+- O período do administrador começa na configuração da instalação. O do encarregado começa no primeiro login. Cada janela dura exatamente 30 dias de 24 horas. No vencimento, os dois perfis passam a **somente leitura**, com **Exportar CSV** e **Backup JSON** disponíveis após o login.
+- O administrador confirma sua senha em **Administrar** para renovar qualquer perfil, mudar senha ou confirmar a correção do relógio, mesmo com o próprio período vencido. Trocar a senha mantém as datas e invalida as sessões antigas do perfil. Use **Bloquear** ao deixar o posto. Recarregar a página também exige login.
+- Se o relógio ficar inconsistente, a gravação fica suspensa. Confira o horário do computador e use **Administrar → Confirmar que o relógio foi corrigido**. Essa ação preserva as datas do piloto.
+- Se perder a senha de administrador, use **Recuperar senha de administrador** com o código guardado na configuração. O código depende da instalação original. Caso o perfil do navegador ou os dados do site sejam apagados, o proprietário precisa configurar a instalação novamente e restaurar um JSON externo. Mantenha as datas comerciais do piloto em um registro próprio.
+
+O piloto é aplicado pelo código local. O acesso ao computador e ao perfil do navegador permite alterar registros, arquivos e relógio. Use proteção de acesso ao posto e aos backups quando os dados exigirem sigilo. O login exige Web Crypto. Se a plataforma indicar que o recurso está indisponível, preserve os arquivos e os dados do perfil e use uma instalação compatível com seus backups. Para atualizar a PWA, feche as abas antigas, reabra e confira o acesso e o inventário.
 
 ---
 
@@ -78,8 +94,8 @@ DashboardYamaguchi/
 - Tabela paginada (15 por página) de todo o histórico
 - Filtros: texto livre, tipo (entrada/saída), data inicial, data final
 - **Exportar CSV**: baixa o histórico filtrado em formato compatível com Excel
-- **Backup JSON**: exporta todo o banco de dados para arquivo `.json`
-- **Importar**: valida o arquivo `.json`, mostra a contagem de itens e oferece **Baixar backup atual** antes de substituir estoque e histórico. A restauração preserva o histórico de ferramentas excluídas.
+- **Backup JSON**: exporta ferramentas e movimentos no formato `.json` `1.0`. A cópia não inclui as credenciais nem as datas do piloto.
+- **Importar**: disponível para o administrador ativo. O diálogo mostra nome, data do arquivo e contagens das duas bases. Se houver registros no painel, baixe e confirme que salvou o backup atual. Se outra aba alterar o inventário nesse intervalo, gere uma nova cópia. A restauração preserva saldos, histórico e movimentos de ferramentas excluídas.
 
 ---
 
@@ -125,7 +141,7 @@ DashboardYamaguchi/
 
 ## Compatibilidade
 
-Use versões atuais de Chrome, Edge ou Firefox, com IndexedDB e diálogos nativos habilitados. O modo privado pode limitar a persistência dos dados. Para validar uma instalação, consulte a matriz e o comando em [Auditoria e QA](AUDITORIA-QA.md).
+Use versões atuais de Chrome, Edge ou Firefox, com IndexedDB, Web Crypto e diálogos nativos habilitados. O modo privado pode limitar a persistência dos dados. Para validar uma instalação, consulte a matriz e o comando em [Auditoria e QA](AUDITORIA-QA.md).
 
 ---
 
@@ -135,3 +151,21 @@ Use versões atuais de Chrome, Edge ou Firefox, com IndexedDB e diálogos nativo
 - **Versão**: 1.0
 - **Empresa**: Yamaguchi
 - **Data**: Junho 2026
+
+
+### Verificação do piloto
+
+Use perfis descartáveis e dados fictícios. Faça um Backup JSON antes da atualização do posto real.
+
+```powershell
+node tests/browser-smoke.mjs 'C:/Program Files/Google/Chrome/Application/chrome.exe' --pilot-only
+node tests/browser-smoke.mjs 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+node tests/backup-recovery.mjs 'C:/Program Files/Google/Chrome/Application/chrome.exe' 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
+```
+
+- Abra em perfil novo e confira que o estoque fica vazio até uma gravação, restauração ou demonstração explícita.
+- Confira login em `file://` sem rede e em localhost/PWA. Use o navegador do posto para verificar Web Crypto, IndexedDB e download real. Repita no Firefox ou Opera quando usados.
+- Com `encarregado`, confira cadastro com saldo zero, edição cadastral e movimentos. Com `admin`, teste ajuste de saldo e exclusão após encerrar as saídas.
+- No vencimento, confira bloqueio de gravações, consulta e download de CSV e JSON. Simule recuo e avanço do relógio e verifique correção e renovação pelo administrador.
+- Em duas abas, altere a senha e verifique a recusa de gravação da sessão antiga. Enquanto o diálogo de restauração estiver aberto, registre um movimento em outra aba e verifique que a restauração pede um novo backup.
+- Restaure um JSON `1.0` em outra instalação e confira saldos, IDs e histórico. Confirme que senha, prazo e código de recuperação do destino continuam válidos.

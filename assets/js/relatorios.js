@@ -198,6 +198,7 @@ window.Relatorios = {
 
     /** Exporta o histórico filtrado como CSV */
     exportarCSV() {
+        if (!Acesso.sessao()) return;
         if (_rel.filtrados.length === 0) {
             mostrarToast('Nenhum dado para exportar.', 'warning');
             return;
@@ -223,20 +224,27 @@ window.Relatorios = {
 
     /** Exporta backup completo do banco como JSON */
     async exportarJSON(arquivo = `yamaguchi_backup_${this._dataArquivo()}.json`) {
+        const sessao = Acesso.sessao();
+        if (!sessao) return;
         try {
             const dados = await DB.exportarDados();
-            const json  = JSON.stringify(dados, null, 2);
-            const blob  = new Blob([json], { type: 'application/json' });
-            baixarArquivo(blob, arquivo);
+            if (sessao !== Acesso.sessao()) return;
+            this.baixarJSON(dados, arquivo);
             mostrarToast('Backup completo exportado com sucesso!', 'success');
         } catch (err) {
             mostrarErroGranular(err, 'relatorios-exportar-json');
         }
     },
 
+    baixarJSON(dados, arquivo) {
+        const json = JSON.stringify(dados, null, 2);
+        baixarArquivo(new Blob([json], { type: 'application/json' }), arquivo);
+    },
+
     /** Importa backup JSON e restaura os dados */
     async importarJSON(arquivo) {
-        if (!arquivo) return;
+        const sessao = Acesso.sessao();
+        if (!arquivo || !Acesso.podeGravar(true)) return;
         // Permite escolher novamente o mesmo arquivo, inclusive após cancelar.
         document.getElementById('input-importar').value = '';
         const botao = document.getElementById('btn-importar-json');
@@ -258,17 +266,21 @@ window.Relatorios = {
             }
 
             DB.validarBackup(dados);
-            if (App.paginaAtual !== 'relatorios') return;
-            const resumo = `${arquivo.name} contém ${dados.ferramentas.length} ferramenta(s) e ${dados.movimentos.length} movimento(s).`;
+            const { revisao, backup } = await DB.prepararRestauracao();
+            if (App.paginaAtual !== 'relatorios' || sessao !== Acesso.sessao() || !Acesso.podeGravar(true)) return;
+            const existentes = backup.ferramentas.length || backup.movimentos.length;
+            const resumo = `${arquivo.name} · exportado em ${formatarData(dados.exportado_em)}.` +
+                `\nArquivo: ${dados.ferramentas.length} ferramenta(s) e ${dados.movimentos.length} movimento(s).` +
+                `\nInventário atual: ${backup.ferramentas.length} ferramenta(s) e ${backup.movimentos.length} movimento(s).`;
             const ok = await confirmar(
                 'Restaurar Backup',
-                resumo + '\n\nA restauração substituirá todo o estoque e o histórico atuais. Você pode baixar uma cópia antes de restaurar.',
+                resumo + '\n\nA restauração substituirá todo o estoque e o histórico atuais.',
                 'Restaurar',
-                () => this.exportarJSON(`yamaguchi_antes_restauracao_${this._dataArquivo()}.json`)
+                existentes ? () => this.baixarJSON(backup, `yamaguchi_antes_restauracao_${this._dataArquivo()}.json`) : null
             );
-            if (!ok) return;
+            if (!ok || sessao !== Acesso.sessao()) return;
 
-            const { movimentosSemFerramenta } = await DB.importarDados(dados);
+            const { movimentosSemFerramenta } = await DB.importarDados(dados, { revisao, copiaConfirmada: Boolean(existentes) });
             if (movimentosSemFerramenta) {
                 const detalhe = movimentosSemFerramenta === 1
                     ? '1 movimento sem ferramenta cadastrada foi preservado no histórico.'
@@ -277,7 +289,7 @@ window.Relatorios = {
             } else {
                 mostrarToast('Backup restaurado com sucesso!', 'success');
             }
-            await inventarioAlterado();
+            await inventarioAlterado(true);
         } catch (err) {
             mostrarToast(err.message || 'Não foi possível restaurar o backup.', 'error');
         } finally {

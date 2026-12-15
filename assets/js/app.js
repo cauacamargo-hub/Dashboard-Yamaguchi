@@ -103,6 +103,7 @@ function limparListenersDaPagina(pageId) {
  * @param {string} pagina - ID da página: 'dashboard' | 'ferramentas' | 'movimentos' | 'relatorios'
  */
 function navegarPara(pagina) {
+    if (!Acesso.sessao()) return;
     // Limpa listeners da página anterior
     limparListenersDaPagina(App.paginaAtual);
 
@@ -140,10 +141,12 @@ function navegarPara(pagina) {
 
 function iniciarCarregamento(pagina) {
     const carregamento = ++App.carregamento;
-    return () => App.paginaAtual === pagina && App.carregamento === carregamento;
+    const sessao = Acesso.sessao();
+    return () => Boolean(sessao && sessao === Acesso.sessao() && App.paginaAtual === pagina && App.carregamento === carregamento);
 }
 
 function recarregarPagina() {
+    if (!Acesso.sessao()) return;
     const loaders = {
         dashboard:   () => Dashboard.carregar(),
         ferramentas: () => Ferramentas.carregar(),
@@ -158,7 +161,11 @@ function recarregarPagina() {
 let canalInventario;
 try {
     canalInventario = new BroadcastChannel('yamaguchi-inventario');
-    canalInventario.onmessage = () => atualizarInventarioVisivel();
+    canalInventario.onmessage = ({ data }) => {
+        if (data?.acesso) return TelaAcesso.reavaliar();
+        if (data?.restaurado) TelaAcesso.fecharAcoes();
+        return atualizarInventarioVisivel();
+    };
 } catch {
     // O IndexedDB também funciona em navegadores sem BroadcastChannel.
 }
@@ -166,12 +173,14 @@ try {
 let versaoIndicadores = 0;
 
 async function atualizarInventarioVisivel() {
+    const sessao = Acesso.sessao();
+    if (!sessao) return;
     const versao = ++versaoIndicadores;
     await recarregarPagina();
-    if (App.paginaAtual === 'dashboard') return;
+    if (App.paginaAtual === 'dashboard' || sessao !== Acesso.sessao()) return;
     try {
         const { ferramentas, movimentos } = await DB.lerInventario();
-        if (versao !== versaoIndicadores) return;
+        if (versao !== versaoIndicadores || sessao !== Acesso.sessao()) return;
         atualizarBadgeSidebar(ferramentas);
         EmUso.atualizarBadge(EmUso.calcularEmCampo(movimentos).length);
     } catch (err) {
@@ -179,8 +188,8 @@ async function atualizarInventarioVisivel() {
     }
 }
 
-function inventarioAlterado() {
-    canalInventario?.postMessage('alterado');
+function inventarioAlterado(restaurado = false) {
+    canalInventario?.postMessage({ restaurado });
     return atualizarInventarioVisivel();
 }
 
@@ -337,10 +346,28 @@ function confirmar(titulo, mensagem, txtConfirmar = 'Confirmar', baixarBackup) {
     document.getElementById('confirm-msg').textContent = mensagem;
     botao.textContent = txtConfirmar;
     backup.hidden = !baixarBackup;
-    backup.onclick = baixarBackup || null;
+    const verificacao = document.getElementById('confirm-backup-verificado');
+    const caixa = verificacao.querySelector('input');
+    verificacao.hidden = !baixarBackup;
+    caixa.checked = false;
+    caixa.disabled = Boolean(baixarBackup);
+    botao.disabled = Boolean(baixarBackup);
+    caixa.onchange = () => { botao.disabled = !caixa.checked; };
+    backup.onclick = baixarBackup ? () => {
+        try {
+            baixarBackup();
+            caixa.disabled = false;
+            caixa.focus();
+        } catch (err) {
+            mostrarErroGranular(err, 'relatorios-exportar-json');
+        }
+    } : null;
     return abrirDialogo(overlay, {
         confirmar: botao, cancelar: document.getElementById('confirm-cancel'),
-    }).finally(() => { backup.onclick = null; });
+    }).finally(() => {
+        backup.onclick = null;
+        caixa.onchange = null;
+    });
 }
 
 function abrirDialogo(dialogo, { confirmar, cancelar, campo }) {
@@ -350,6 +377,16 @@ function abrirDialogo(dialogo, { confirmar, cancelar, campo }) {
     const options = { signal: listeners.signal };
     return new Promise(resolve => {
         let resposta = campo ? null : false;
+        const resolver = () => {
+            listeners.abort();
+            campo?.setCustomValidity('');
+            resolve(resposta);
+        };
+        // O evento close pode aguardar a próxima renderização em uma aba em segundo plano.
+        const fechar = () => {
+            dialogo.close();
+            resolver();
+        };
         const concluir = () => {
             if (campo && !campo.value.trim()) {
                 campo.setCustomValidity('Informe o nome do responsável.');
@@ -357,18 +394,18 @@ function abrirDialogo(dialogo, { confirmar, cancelar, campo }) {
                 return;
             }
             resposta = campo ? campo.value.trim() : true;
-            dialogo.close();
+            fechar();
         };
         confirmar.addEventListener('click', concluir, options);
-        cancelar.addEventListener('click', () => dialogo.close(), options);
+        cancelar.addEventListener('click', fechar, options);
         dialogo.addEventListener('click', e => {
-            if (e.target === dialogo) dialogo.close();
+            if (e.target === dialogo) fechar();
         }, options);
         dialogo.addEventListener('keydown', e => {
             if (e.key === 'Escape') {
                 e.preventDefault();
                 e.stopPropagation();
-                dialogo.close();
+                fechar();
             }
         }, options);
         campo?.addEventListener('input', () => campo.setCustomValidity(''), options);
@@ -378,11 +415,7 @@ function abrirDialogo(dialogo, { confirmar, cancelar, campo }) {
                 concluir();
             }
         }, options);
-        dialogo.addEventListener('close', () => {
-            listeners.abort();
-            campo?.setCustomValidity('');
-            resolve(resposta);
-        }, { once: true });
+        dialogo.addEventListener('close', () => { if (!dialogo.open) resolver(); }, options);
     });
 }
 
@@ -675,24 +708,27 @@ async function inicializar() {
         }
     });
 
-    if (await inicializarDados()) {
-        mostrarToast('Dados de demonstração carregados com sucesso!', 'info', 4000);
-    }
-
     document.querySelectorAll('.nav-item[data-page]').forEach(item => {
         item.addEventListener('click', () => {
-            main.inert = false;
-            navegarPara(item.dataset.page);
-            document.getElementById('topbar-title').focus();
             definirMenuAberto(false);
+            navegarPara(item.dataset.page);
+            const titulo = document.getElementById('topbar-title');
+            titulo.focus();
+            if (document.activeElement !== titulo) {
+                requestAnimationFrame(() => {
+                    if (Acesso.sessao() && !main.inert && App.paginaAtual === item.dataset.page) titulo.focus();
+                });
+            }
         });
     });
-    await navegarPara('dashboard');
+    await TelaAcesso.iniciar();
 }
 
 // Inicializa quando o DOM estiver pronto
 document.addEventListener('DOMContentLoaded', () => {
-    inicializar().catch(err => mostrarToast(err.message || 'Não foi possível inicializar o painel.', 'error'));
+    inicializar().catch(err => {
+        document.getElementById('acesso-erro').textContent = err.message || 'Não foi possível inicializar o painel.';
+    });
 });
 
 // ============================================================

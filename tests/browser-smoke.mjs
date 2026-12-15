@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { connect, until } from './chromium-driver.mjs';
+import { connect, entrarComoAdmin, until } from './chromium-driver.mjs';
 
 const executable = process.argv[2];
 if (!executable) throw new Error('Pass the path to Chrome or Edge as the first argument.');
@@ -27,11 +27,13 @@ let pwaRelease = 'qa-first';
 let failedAssetRequests = 0;
 
 const server = createServer(async (request, response) => {
-    let pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+    const url = new URL(request.url, 'http://localhost');
+    let pathname = decodeURIComponent(url.pathname);
+    const release = pwaRelease;
     const scopedPwa = pathname.startsWith(pwaScope);
     if (scopedPwa) {
         pathname = '/' + pathname.slice(pwaScope.length);
-        if (pwaRelease === 'qa-incomplete' && pathname === '/assets/js/db.js') {
+        if (url.searchParams.get('qa-release') === 'qa-incomplete' && pathname === '/assets/js/db.js') {
             failedAssetRequests++;
             response.writeHead(503).end();
             return;
@@ -56,13 +58,17 @@ const server = createServer(async (request, response) => {
     try {
         let content = await readFile(path);
         if (scopedPwa && extname(path) === '.html') {
-            content = content.toString('utf8').replace('<html ', `<html data-qa-release="${pwaRelease}" `);
+            content = content.toString('utf8').replace('<html ', `<html data-qa-release="${release}" `);
         }
         if (scopedPwa && pathname === '/sw.js') {
             content = content.toString('utf8').replace(
                 /const CACHE_VERSION = CACHE_PREFIX \+ '[^']+';/,
-                `const CACHE_VERSION = CACHE_PREFIX + '${pwaRelease}';`
+                `const CACHE_VERSION = CACHE_PREFIX + '${release}';`
             );
+            if (release === 'qa-incomplete') {
+                // Vincula a falha ao worker que a solicitou, mesmo durante uma troca de versão.
+                content = content.replace("'./assets/js/db.js'", "'./assets/js/db.js?qa-release=qa-incomplete'");
+            }
         }
         response.writeHead(200, { 'Content-Type': types[extname(path)] ?? 'application/octet-stream' }).end(content);
     } catch {
@@ -111,6 +117,8 @@ try {
             assert.equal(result.errorText, undefined);
             return true;
         }, `navigation to ${url}`);
+        await waitFor(`location.href === ${JSON.stringify(url)} && document.readyState === 'complete'`, 'documento carregado');
+        const codigo = await entrarComoAdmin(run, { demo: total === 9 });
         try {
             await waitFor(`location.href === ${JSON.stringify(url)} &&
                 document.querySelector('#kpi-total')?.textContent === '${total}'`, url);
@@ -122,7 +130,137 @@ try {
             })`).catch(() => null);
             throw new Error(`${error.message}: ${JSON.stringify(state)}`, { cause: error });
         }
+        return codigo;
     };
+
+    const restaurarDireto = dados => run(`(async () => {
+        const { revisao } = await DB.prepararRestauracao();
+        return DB.importarDados(${JSON.stringify(dados)}, { revisao, copiaConfirmada: true });
+    })()`);
+    const recarregarComLogin = async () => {
+        await call('Page.reload');
+        await waitFor('document.body?.hasAttribute("data-painel-bloqueado")', 'sessão bloqueada após recarga');
+        await entrarComoAdmin(run);
+    };
+
+    async function testarPiloto() {
+        const url = `http://127.0.0.1:${server.address().port}/`;
+        const codigo = await navigate(url, 0);
+        assert.match(codigo, /^[0-9a-f]{32}$/);
+        assert.deepEqual(await run('DB.lerInventario()'), { ferramentas: [], movimentos: [] });
+        const alvo = await (await fetch(endpoint + '/json/new?about:blank', { method: 'PUT' })).json();
+        const operador = await connect(alvo);
+        clients.push(operador);
+        const op = operador.evaluate;
+        await operador.call('Page.navigate', { url });
+        const entrar = async senha => {
+            await until(() => op('document.getElementById("acesso-form")?.hidden === false').catch(() => false), 'tela do encarregado');
+            await op(`(() => {
+                document.getElementById('acesso-perfil').value = 'encarregado';
+                document.getElementById('acesso-senha').value = ${JSON.stringify(senha)};
+                document.getElementById('acesso-form').requestSubmit();
+            })()`);
+            await until(() => op('Acesso.sessao()?.papel === "encarregado"'), 'login do encarregado');
+        };
+        await entrar('Encarregado QA 2026');
+        const fim = await op('Acesso.resumo().expiraEm');
+        const id = await op('DB.adicionarFerramenta({ ...DEMO_FERRAMENTAS[0], qtd_atual: 0 })');
+        const mover = tipo => `DB.adicionarMovimento({ ferramenta_id: ${id}, tipo: '${tipo}', quantidade: 1, responsavel: 'QA' })`;
+        await assert.rejects(op('DB.adicionarFerramenta(DEMO_FERRAMENTAS[1])'), /administrador/);
+        await assert.rejects(op(`DB.obterFerramenta(${id}).then(f => DB.atualizarFerramenta(f, { qtd_atual: 5 }))`), /administrador/);
+        await assert.rejects(op(`DB.obterFerramenta(${id}).then(f => DB.excluirFerramenta(f, true))`), /administrador/);
+        await assert.rejects(op('DB.prepararRestauracao().then(({ backup, revisao }) => DB.importarDados(backup, { revisao, copiaConfirmada: true }))'), /administrador/);
+        await op(`DB.obterFerramenta(${id}).then(f => DB.atualizarFerramenta(f, { nome: 'Ferramenta do piloto' }))`);
+        await op(mover('entrada'));
+        await op(mover('saida'));
+        await assert.rejects(run(`DB.obterFerramenta(${id}).then(f => DB.excluirFerramenta(f, true))`), /saídas em aberto/);
+        await op(mover('entrada'));
+        await run(`DB.obterFerramenta(${id}).then(f => DB.atualizarFerramenta(f, { qtd_atual: 4 }))`);
+
+        await run('navegarPara("relatorios")');
+        await run(`(async () => {
+            const json = await DB.exportarDados();
+            const input = document.getElementById('input-importar');
+            const arquivos = new DataTransfer();
+            arquivos.items.add(new File([JSON.stringify(json)], 'piloto.json'));
+            input.files = arquivos.files;
+            input.dispatchEvent(new Event('change'));
+        })()`);
+        await waitFor('document.getElementById("modal-confirm").open', 'diálogo de restauração do piloto');
+        assert.equal(await run('document.getElementById("confirm-btn").disabled'), true);
+        await click('#confirm-backup');
+        assert.equal(await run('document.querySelector("#confirm-backup-verificado input").disabled'), false);
+        await click('#confirm-backup-verificado input');
+        assert.equal(await run('document.getElementById("confirm-btn").disabled'), false);
+        const revisao = await run('DB.prepararRestauracao().then(copia => copia.revisao)');
+        await op(mover('entrada'));
+        assert.equal(await run('DB.prepararRestauracao().then(copia => copia.revisao)'), revisao + 1);
+        await click('#confirm-btn');
+        await waitFor('!document.getElementById("btn-importar-json").disabled', 'fim da tentativa de restauração');
+        assert.match(await text('#avisos-painel'), /inventário mudou/);
+        assert.equal(await run(`DB.obterFerramenta(${id}).then(f => f.qtd_atual)`), 5);
+
+        await op('window.horaOriginal = Date.now; Date.now = () => horaOriginal() - 600_000');
+        await op('TelaAcesso.reavaliar()');
+        assert.equal(await op('Acesso.resumo().estado'), 'relogio');
+        await assert.rejects(op(mover('entrada')), /Horário inconsistente/);
+        await op('Date.now = horaOriginal');
+        await op('TelaAcesso.reavaliar()');
+        assert.equal(await op('Acesso.resumo().estado'), 'ativo');
+        await op(`Date.now = () => ${fim}`);
+        await op('TelaAcesso.reavaliar()');
+        assert.equal(await op('Acesso.resumo().estado'), 'expirado');
+        await assert.rejects(op(mover('entrada')), /somente leitura/);
+        await op('navegarPara("relatorios")');
+        assert.equal(await op('document.getElementById("btn-importar-json").hidden'), true);
+        await operador.call('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+        await op('Relatorios.exportarCSV(); Relatorios.exportarJSON()');
+        await until(async () => {
+            const nomes = await readdir(downloads);
+            return nomes.some(n => n.startsWith('yamaguchi_historico_') && n.endsWith('.csv')) &&
+                nomes.some(n => n.startsWith('yamaguchi_backup_') && n.endsWith('.json'));
+        }, 'CSV e JSON do perfil vencido');
+        await run(`window.horaOriginal = Date.now; Date.now = () => ${fim + 86_400_000}`);
+        await run('TelaAcesso.reavaliar()');
+        assert.equal(await run('Acesso.resumo().estado'), 'expirado');
+        await assert.rejects(run('DB.prepararRestauracao().then(({ backup, revisao }) => DB.importarDados(backup, { revisao, copiaConfirmada: true }))'), /somente leitura/);
+        await run('Date.now = horaOriginal');
+        await op('Date.now = horaOriginal');
+        await run(`Acesso.administrar('relogio', 'admin', 'Administrador QA 2026')`);
+        assert.equal(await run('Acesso.resumo().estado'), 'ativo');
+        await run(`Acesso.administrar('senha', 'encarregado', 'Administrador QA 2026', 'Nova senha encarregado QA')`);
+        await assert.rejects(op(mover('entrada')), /sessão mudou/);
+        await op('TelaAcesso.reavaliar()');
+        assert.equal(await op('document.body.hasAttribute("data-painel-bloqueado")'), true);
+        await entrar('Nova senha encarregado QA');
+        assert.equal(await op('Acesso.resumo().expiraEm'), fim);
+        await run(`Acesso.administrar('renovar', 'encarregado', 'Administrador QA 2026')`);
+        await op('TelaAcesso.reavaliar()');
+        assert.ok(await op('Acesso.resumo().expiraEm') >= fim);
+        assert.equal(await op('Acesso.resumo().estado'), 'ativo');
+        await operador.call('Page.reload');
+        await until(() => op('document.body?.hasAttribute("data-painel-bloqueado")').catch(() => false), 'reload bloqueia sessão');
+        await until(() => op('typeof Acesso !== "undefined" && Acesso.sessao() === null').catch(() => false), 'sessão somente em memória');
+        const prazoAdmin = await run('Acesso.resumo().expiraEm');
+        await click('#acesso-bloquear');
+        await run(`(() => {
+            document.getElementById('acesso-alternar').click();
+            document.getElementById('acesso-codigo').value = ${JSON.stringify(codigo)};
+            document.getElementById('acesso-senha').value = 'Nova senha administrador QA';
+            document.getElementById('acesso-form').requestSubmit();
+        })()`);
+        await waitFor('document.getElementById("acesso-grupo-codigo").hidden', 'recuperação da senha do administrador');
+        await run(`(() => {
+            document.getElementById('acesso-perfil').value = 'admin';
+            document.getElementById('acesso-senha').value = 'Nova senha administrador QA';
+            document.getElementById('acesso-form').requestSubmit();
+        })()`);
+        await waitFor('Acesso.sessao()?.papel === "admin"', 'login com senha recuperada');
+        assert.equal(await run('Acesso.resumo().expiraEm'), prazoAdmin);
+        assert.deepEqual(operador.exceptions, []);
+        assert.deepEqual(client.exceptions, []);
+        console.log('PASS piloto: perfis, estoque, restauração concorrente, relógio, vencimento, exportações, senha, renovação e bloqueio');
+    }
 
     async function testarAcessibilidade() {
         await call('Network.emulateNetworkConditions', {
@@ -160,12 +298,24 @@ try {
             assert.equal(await run('document.querySelector("main").inert'), true);
             await press('Tab', 'Tab', 9);
             await waitFor('document.querySelector(".sidebar-nav").contains(document.activeElement)', 'Tab enters the open menu');
-            await run(`document.querySelector('[data-page="${nome}"]').focus()`);
+            await waitFor(`(() => {
+                const destino = document.querySelector('[data-page="${nome}"]');
+                destino.focus({ preventScroll: true });
+                return document.activeElement === destino;
+            })()`, `foco no item de menu ${nome}`);
             await press('Enter', 'Enter', 13);
-            await waitFor('document.activeElement.id === "topbar-title"', 'focus on the selected page heading');
+            try {
+                await waitFor('document.activeElement.id === "topbar-title"', `foco no título de ${nome}`);
+            } catch (erro) {
+                const estado = await run(`({ foco: document.activeElement.outerHTML.slice(0, 200),
+                    pagina: App.paginaAtual, menu: document.getElementById('btn-hamburger').getAttribute('aria-expanded'),
+                    bloqueado: document.querySelector('main').inert })`);
+                throw new Error(`${erro.message}: ${JSON.stringify(estado)}`, { cause: erro });
+            }
             assert.equal(await run('document.querySelector("main").inert'), false);
         };
 
+        await run('document.body.tabIndex = -1; document.body.focus(); document.body.removeAttribute("tabindex")');
         await press('Tab', 'Tab', 9);
         assert.equal(await focusId(), 'skip-content');
         await press('Enter', 'Enter', 13);
@@ -221,7 +371,7 @@ try {
         await assertFits('Analytics');
 
         const muitasLinhas = Array.from({ length: 31 }, (_, idx) => ({ ...backup.movimentos[0], id: idx + 1 }));
-        await run(`DB.importarDados(${JSON.stringify({ ...backup, ferramentas: [backup.ferramentas[0]], movimentos: muitasLinhas })})`);
+        await restaurarDireto({ ...backup, ferramentas: [backup.ferramentas[0]], movimentos: muitasLinhas });
         await abrirComTeclado('relatorios');
         await waitFor('document.querySelector("#rel-paginacao [data-acao=proximo]")', 'report pagination at 200%');
         await assertFits('Relatórios');
@@ -264,14 +414,18 @@ try {
             }
         }
         console.log('PASS 200% real browser zoom, six screens, keyboard focus, accessible names and sampled contrast');
-        await run(`DB.importarDados(${JSON.stringify(backup)})`);
+        await restaurarDireto(backup);
         await call('Page.navigate', { url: 'chrome://settings/appearance' });
         await waitFor('typeof chrome.settingsPrivate?.setDefaultZoom === "function"', 'reset browser zoom');
         await run('new Promise(resolve => chrome.settingsPrivate.setDefaultZoom(1, resolve))');
     }
 
-    await testarAcessibilidade();
-    if (!process.argv.includes('--accessibility-only')) {
+    if (process.argv.includes('--pilot-only')) {
+        await testarPiloto();
+    } else if (!process.argv.includes('--operational-only')) {
+        await testarAcessibilidade();
+    }
+    if (!process.argv.includes('--pilot-only') && !process.argv.includes('--accessibility-only')) {
         await navigate(page, 9);
         assert.equal(await run('DB.lerInventario().then(d => d.movimentos.length)'), 10);
         assert.equal(await run('DB.listarFerramentas().then(f => f.find(f => f.codigo === "INS-001").qtd_atual)'), 24);
@@ -424,6 +578,7 @@ try {
         await waitFor('document.getElementById("modal-confirm").open', 'retry the same filename');
         await click('#confirm-backup');
         await until(async () => (await readdir(downloads)).find(n => n.startsWith('yamaguchi_antes_restauracao_') && n.endsWith('.json')), 'pre-restore backup download');
+        await click('#confirm-backup-verificado input');
         await click('#confirm-btn');
         await waitFor('!document.getElementById("btn-importar-json").disabled && !document.getElementById("modal-confirm").open', 'restored large backup');
         assert.match(await text('#rel-count'), /^0 registros/);
@@ -437,9 +592,11 @@ try {
         const orphan = { ...backup.movimentos[0], ferramenta_id: 9000 };
         await chooseFile(JSON.stringify({ ...backup, ferramentas: [], movimentos: [orphan] }));
         await waitFor('document.getElementById("modal-confirm").open', 'orphan backup confirmation');
+        await click('#confirm-backup');
+        await click('#confirm-backup-verificado input');
         await click('#confirm-btn');
         await waitFor('!document.getElementById("btn-importar-json").disabled', 'orphan restore completion');
-        await call('Page.reload');
+        await recarregarComLogin();
         await waitFor('document.querySelector("#kpi-total")?.textContent === "0"', 'no automatic reseed with historical movements');
         assert.equal(await run('DB.listarMovimentos().then(ms => ms[0].ferramenta_id)'), 9000);
         assert.equal(await run(`DB.adicionarFerramenta(${JSON.stringify({ ...backup.ferramentas[0], id: undefined })})`), 9001);
@@ -450,7 +607,7 @@ try {
         await call('Page.navigate', { url: migra + 'qa-fixture' });
         await waitFor('document.title === "QA fixture"', 'legacy DB origin');
         const legado = { ...backup.ferramentas[0], id: 11 };
-        const registro = { ...backup.movimentos[0], id: 12, ferramenta_id: 11 };
+        const registro = { ...backup.movimentos[0], id: 12, ferramenta_id: 11, tipo: 'entrada' };
         await run(`new Promise((resolve, reject) => {
             const request = indexedDB.open('YamaguchiDB', 1);
             request.onerror = () => reject(request.error);
@@ -469,7 +626,7 @@ try {
             };
         })`);
         await navigate(migra, 1);
-        assert.equal(await run('abrirBanco().then(db => db.version)'), 2);
+        assert.equal(await run('abrirBanco().then(db => db.version)'), 3);
         assert.deepEqual(await run('DB.obterFerramenta(11)'), legado);
         assert.deepEqual(await run('DB.listarMovimentos()'), [registro]);
         await click('[data-page=ferramentas]');
@@ -478,15 +635,17 @@ try {
         await waitFor('document.getElementById("modal-confirm").open', 'delete with history');
         await click('#confirm-btn');
         await waitFor('DB.listarFerramentas().then(fs => fs.length === 0)', 'legacy tool deleted');
-        await call('Page.reload');
+        await recarregarComLogin();
         await waitFor('document.querySelector("#kpi-total")?.textContent === "0"', 'deleted inventory stays empty');
         assert.deepEqual(await run('DB.listarMovimentos()'), [registro]);
-        console.log('PASS IndexedDB v1 to v2 upgrade, delete with immutable history and reload');
+        console.log('PASS IndexedDB v1 to v3 upgrade, delete with immutable history and reload');
 
         const otherTarget = await (await fetch(endpoint + '/json/new?about:blank', { method: 'PUT' })).json();
         const other = await connect(otherTarget);
         clients.push(other);
-        await Promise.all([navigate(hosted, 9), other.call('Page.navigate', { url: hosted })]);
+        await navigate(hosted, 9);
+        await other.call('Page.navigate', { url: hosted });
+        await entrarComoAdmin(other.evaluate);
         await until(() => other.evaluate('document.querySelector("#kpi-total")?.textContent === "9"').catch(() => false), 'second tab demo');
         assert.equal(await other.evaluate('DB.listarMovimentos().then(ms => ms.length)'), 10);
         const initialAlerts = await other.evaluate('Number(document.getElementById("kpi-criticos").textContent)');
@@ -524,8 +683,8 @@ try {
         assert.equal(await run('document.activeElement.id'), 'fer-codigo');
         await escape();
         await waitFor('!document.getElementById("overlay-ferramenta").open', 'mobile close');
-        await run(`DB.importarDados(${JSON.stringify({ ...hostedBackup, ferramentas: [], movimentos: [] })})`);
-        await call('Page.reload');
+        await restaurarDireto({ ...hostedBackup, ferramentas: [], movimentos: [] });
+        await recarregarComLogin();
         await waitFor('document.querySelector("#kpi-total")?.textContent === "0"', 'empty restore survives offline reload');
         assert.equal(await run('DB.listarMovimentos().then(ms => ms.length)'), 0);
         console.log('PASS two-tab seed and refresh, localhost offline reload, missing Chart fallback, mobile layout and empty restore');
@@ -534,7 +693,7 @@ try {
             offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
         });
         await call('Emulation.clearDeviceMetricsOverride');
-        await run(`DB.importarDados(${JSON.stringify(hostedBackup)})`);
+        await restaurarDireto(hostedBackup);
         const pwaUrl = new URL(pwaScope, hosted).href;
         const scopeWorker = pwaUrl + 'sw.js';
         const controllerMatches = `navigator.serviceWorker.controller?.scriptURL === '${scopeWorker}'`;
@@ -560,7 +719,7 @@ try {
         })()`);
         assert.equal(brokenWorkerState, 'redundant');
         assert.ok(failedAssetRequests > 0);
-        await call('Page.reload');
+        await recarregarComLogin();
         await waitFor('document.querySelector("#kpi-total")?.textContent === "9"', 'working snapshot after failed update');
         assert.equal(await run('document.documentElement.dataset.qaRelease'), 'qa-first');
         assert.equal(await run(controllerMatches), true);
@@ -568,7 +727,7 @@ try {
         pwaRelease = 'qa-complete';
         await run('navigator.serviceWorker.getRegistration(location.href).then(r => r.update()).then(() => true)');
         await waitFor('navigator.serviceWorker.getRegistration(location.href).then(r => !!r.waiting)', 'complete PWA waiting');
-        await call('Page.reload');
+        await recarregarComLogin();
         await waitFor('document.querySelector("#kpi-total")?.textContent === "9"', 'old shell while new worker waits');
         assert.equal(await run('document.documentElement.dataset.qaRelease'), 'qa-first');
 
@@ -578,8 +737,9 @@ try {
         const inspector = hosted + 'qa-fixture';
         await call('Page.navigate', { url: inspector });
         await waitFor('document.title === "QA fixture"', 'PWA inspector');
-        await waitFor(`navigator.serviceWorker.getRegistration('${pwaUrl}').then(r =>
-            !r.waiting && r.active?.state === 'activated')`, 'new PWA activated');
+        await waitFor(`Promise.all([navigator.serviceWorker.getRegistration('${pwaUrl}'), caches.keys()]).then(([r, keys]) =>
+            !r.waiting && r.active?.state === 'activated' && keys.includes('${scopedCache('qa-complete')}')
+            && !keys.includes('${scopedCache('qa-first')}'))`, 'new PWA activated');
         const cacheKeys = await run('caches.keys()');
         assert.ok(cacheKeys.includes('qa-unrelated-app'));
         assert.ok(cacheKeys.includes(scopedCache('qa-complete')));
@@ -621,7 +781,7 @@ try {
     }
 
     for (const connection of clients) assert.deepEqual(connection.exceptions, []);
-    console.log('PASS all browser checks');
+    console.log('PASS verificações selecionadas do navegador');
 } finally {
     for (const client of clients) client.close();
     server.close();

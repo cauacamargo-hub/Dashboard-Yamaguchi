@@ -52,3 +52,42 @@ export async function connect(target) {
     await call('Runtime.enable');
     return { call, evaluate, exceptions, close: () => socket.close() };
 }
+
+// Instalação e login pelas telas de produção, em perfis descartáveis de teste.
+export async function entrarComoAdmin(avaliar, { demo = false } = {}) {
+    const senha = 'Administrador QA 2026';
+    let codigoRecuperacao;
+    await until(() => avaliar(`Boolean(document.querySelector('#acesso-opcoes:not([hidden]), #acesso-form:not([hidden])'))`).catch(() => false), 'tela de acesso');
+    if (await avaliar('!document.getElementById("acesso-opcoes").hidden')) {
+        await avaliar(`(() => {
+            document.getElementById('acesso-configurar').click();
+            document.getElementById('acesso-senha').value = ${JSON.stringify(senha)};
+            document.getElementById('acesso-senha-encarregado').value = 'Encarregado QA 2026';
+            document.getElementById('acesso-form').requestSubmit();
+        })()`);
+        await until(() => avaliar('!document.getElementById("acesso-guardar-codigo").hidden'), 'código de recuperação');
+        codigoRecuperacao = await avaliar('document.getElementById("acesso-codigo-gerado").textContent');
+        await avaliar('document.getElementById("acesso-continuar").click()');
+    }
+    await avaliar(`(() => {
+        document.getElementById('acesso-perfil').value = 'admin';
+        document.getElementById('acesso-senha').value = ${JSON.stringify(senha)};
+        document.getElementById('acesso-form').requestSubmit();
+    })()`);
+    await until(() => avaliar('!document.body.hasAttribute("data-painel-bloqueado")'), 'login de administrador');
+    if (demo && await avaliar('DB.lerInventario().then(d => !d.ferramentas.length && !d.movimentos.length)')) {
+        await avaliar(`(() => {
+            document.getElementById('acesso-gerenciar').click();
+            document.getElementById('acesso-admin-acao').value = 'demo';
+            document.getElementById('acesso-admin-acao').dispatchEvent(new Event('change'));
+            document.getElementById('acesso-admin-senha').value = ${JSON.stringify(senha)};
+            document.getElementById('acesso-admin-form').requestSubmit();
+        })()`);
+        await until(async () => {
+            const erro = await avaliar('document.getElementById("acesso-admin-erro").textContent');
+            if (erro) throw new Error(erro);
+            return avaliar('!document.getElementById("acesso-admin").open');
+        }, 'carga explícita de demonstração');
+    }
+    return codigoRecuperacao;
+}

@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { connect, until } from './chromium-driver.mjs';
+import { connect, entrarComoAdmin, until } from './chromium-driver.mjs';
 
 const [navegadorOrigem, navegadorDestino] = process.argv.slice(2);
 if (!navegadorOrigem || !navegadorDestino) {
@@ -91,6 +91,7 @@ async function abrirPainel({ cliente }, total) {
         assert.equal(pagina.errorText, undefined);
         return true;
     }, 'abertura pelo arquivo local');
+    await entrarComoAdmin(cliente.evaluate, { demo: total === 9 });
     await esperar(cliente, `document.getElementById('kpi-total')?.textContent === '${total}'`, 'carga do painel');
     assert.equal(await cliente.evaluate('navigator.onLine'), false);
 }
@@ -125,6 +126,10 @@ async function selecionarBackup(cliente, arquivo) {
 async function confirmarRestauracao(cliente, arquivo) {
     await selecionarBackup(cliente, arquivo);
     await esperar(cliente, 'document.getElementById("modal-confirm").open', 'confirmação da restauração');
+    if (await cliente.evaluate('!document.getElementById("confirm-backup").hidden')) {
+        await clicar(cliente, '#confirm-backup');
+        await clicar(cliente, '#confirm-backup-verificado input');
+    }
     await clicar(cliente, '#confirm-btn');
     await esperar(cliente, '!document.getElementById("btn-importar-json").disabled', 'fim da restauração');
 }
@@ -175,7 +180,8 @@ try {
                 data_movimento: new Date(Date.UTC(2026, 11, 14, 8) + i * 1000).toISOString(),
             };
         });
-        await DB.importarDados({ ...base, ferramentas, movimentos });
+        const { revisao } = await DB.prepararRestauracao();
+        await DB.importarDados({ ...base, ferramentas, movimentos }, { revisao, copiaConfirmada: true });
         await DB.adicionarMovimento({
             ferramenta_id: 100, tipo: 'saida', quantidade: 3, responsavel: 'Operador QA',
             maquina_destino: 'CNC 1', previsao_retorno: '2026-12-23',
@@ -268,7 +274,7 @@ try {
         };
     })()`);
     await confirmarRestauracao(alvo, copia);
-    await esperar(alvo, 'document.querySelector("#avisos-painel [data-toast-erro]").textContent.includes("Restauração interrompida")',
+    await esperar(alvo, 'document.querySelector("#avisos-painel [data-toast-erro]").textContent.includes("Operação interrompida")',
         'aviso de restauração interrompida');
     assert.deepEqual(await alvo.evaluate('window.testeAborto'), {
         executados: ['ferramentas', 'movimentos'], movimentoGravado: 4998,
@@ -276,6 +282,8 @@ try {
     await alvo.evaluate('window.reporMetodosIDB()');
     assert.deepEqual(await inventario(alvo), baseAnterior);
     await alvo.call('Page.reload');
+    await esperar(alvo, 'document.body?.hasAttribute("data-painel-bloqueado")', 'recarga bloqueada');
+    await entrarComoAdmin(alvo.evaluate);
     await esperar(alvo, 'document.getElementById("kpi-total")?.textContent === "9"', 'base anterior após recarregar');
     assert.deepEqual(await inventario(alvo), baseAnterior);
     console.log('PASS falha simulada após limpezas e gravações: a transação foi revertida por inteiro');

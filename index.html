@@ -14,7 +14,52 @@
 <link rel="stylesheet" href="assets/css/fonts.css"/>
 <link rel="stylesheet" href="assets/css/style.css"/>
 </head>
-<body>
+<body data-painel-bloqueado>
+
+<section class="acesso-entrada" id="acesso-entrada" aria-labelledby="acesso-titulo">
+  <div class="modal">
+    <div class="modal-header"><h1 class="modal-title" id="acesso-titulo" tabindex="-1">Yamaguchi Dashboard</h1></div>
+    <div class="modal-body acesso-campos">
+      <p id="acesso-erro" role="alert"></p>
+      <fieldset id="acesso-opcoes" hidden>
+        <legend>Prepare esta instalação</legend>
+        <div class="form-actions">
+          <button type="button" class="btn btn-primary" id="acesso-configurar">Configurar instalação</button>
+          <button type="button" class="btn btn-outline" id="acesso-restaurar">Restaurar backup</button>
+        </div>
+      </fieldset>
+      <form id="acesso-form" class="acesso-campos" hidden>
+        <div class="form-group" id="acesso-grupo-perfil">
+          <label class="form-label" for="acesso-perfil">Perfil</label>
+          <select class="form-control" id="acesso-perfil">
+            <option value="encarregado">Encarregado</option><option value="admin">Administrador</option>
+          </select>
+        </div>
+        <div class="form-group" id="acesso-grupo-codigo" hidden>
+          <label class="form-label" for="acesso-codigo">Código de recuperação</label>
+          <input class="form-control" id="acesso-codigo" type="password" autocomplete="off" maxlength="128"/>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="acesso-senha" id="acesso-rotulo-senha">Senha</label>
+          <input class="form-control" id="acesso-senha" type="password" autocomplete="current-password" required maxlength="128"/>
+        </div>
+        <div class="form-group" id="acesso-grupo-encarregado" hidden>
+          <label class="form-label" for="acesso-senha-encarregado">Senha do encarregado</label>
+          <input class="form-control" id="acesso-senha-encarregado" type="password" autocomplete="new-password" maxlength="128"/>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" id="acesso-enviar">Entrar</button>
+          <button type="button" class="btn btn-ghost" id="acesso-alternar">Recuperar senha de administrador</button>
+        </div>
+      </form>
+      <div id="acesso-guardar-codigo" hidden>
+        <p>Guarde este código de recuperação fora do computador. Ele permite redefinir a senha de administrador.</p>
+        <p><code id="acesso-codigo-gerado"></code></p>
+        <button type="button" class="btn btn-primary" id="acesso-continuar">Guardei o código</button>
+      </div>
+    </div>
+  </div>
+</section>
 
 <a class="skip-link" id="skip-content" href="#topbar-title">Ir para o conteúdo principal</a>
 
@@ -78,6 +123,9 @@
     </div>
     <div class="topbar-right">
       <span class="topbar-date" id="topbar-date"></span>
+      <span class="topbar-date" id="acesso-status" role="status"></span>
+      <button class="btn btn-ghost btn-sm" id="acesso-gerenciar" type="button" hidden>Administrar</button>
+      <button class="btn btn-ghost btn-sm" id="acesso-bloquear" type="button">Bloquear</button>
       <button class="btn-theme-toggle" id="btn-theme-toggle" title="Modo escuro" aria-label="Modo escuro">
         <svg aria-hidden="true" id="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         <svg aria-hidden="true" id="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
@@ -543,6 +591,7 @@
     </div>
     <div class="modal-footer">
       <button type="button" class="btn btn-ghost" id="confirm-backup" hidden>Baixar backup atual</button>
+      <label id="confirm-backup-verificado" hidden><input type="checkbox" disabled/> Confirmei que o arquivo foi salvo</label>
       <button class="btn btn-ghost" id="confirm-cancel" autofocus>Cancelar</button>
       <button class="btn btn-danger" id="confirm-btn">Confirmar</button>
     </div>
@@ -559,8 +608,45 @@
 </div>
 
 <!-- ========== SCRIPTS ========== -->
+<dialog class="modal-overlay" id="acesso-admin" aria-labelledby="acesso-admin-titulo">
+  <form class="modal" id="acesso-admin-form">
+    <div class="modal-header"><h2 class="modal-title" id="acesso-admin-titulo">Administrar acesso</h2></div>
+    <div class="modal-body acesso-campos">
+      <p id="acesso-admin-erro" role="alert"></p>
+      <div class="form-group">
+        <label class="form-label" for="acesso-admin-acao">Ação</label>
+        <select class="form-control" id="acesso-admin-acao">
+          <option value="renovar">Iniciar novo período de 30 dias</option>
+          <option value="senha">Alterar senha</option>
+          <option value="relogio">Confirmar que o relógio foi corrigido</option>
+          <option value="demo">Carregar demonstração em base nova</option>
+        </select>
+      </div>
+      <div class="form-group" id="acesso-admin-grupo-perfil">
+        <label class="form-label" for="acesso-admin-perfil">Perfil</label>
+        <select class="form-control" id="acesso-admin-perfil">
+          <option value="encarregado">Encarregado</option><option value="admin">Administrador</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="acesso-admin-senha">Senha atual do administrador</label>
+        <input class="form-control" id="acesso-admin-senha" type="password" autocomplete="current-password" required maxlength="128"/>
+      </div>
+      <div class="form-group" id="acesso-admin-grupo-senha" hidden>
+        <label class="form-label" for="acesso-admin-nova-senha">Nova senha</label>
+        <input class="form-control" id="acesso-admin-nova-senha" type="password" autocomplete="new-password" maxlength="128"/>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" type="button" id="acesso-admin-fechar">Cancelar</button>
+      <button class="btn btn-primary" id="acesso-admin-enviar">Confirmar</button>
+    </div>
+  </form>
+</dialog>
+
 <script src="assets/js/chart.umd.min.js"></script>
 <script src="assets/js/db.js"></script>
+<script src="assets/js/acesso.js"></script>
 <script src="assets/js/app.js"></script>
 <script src="assets/js/dashboard.js"></script>
 <script src="assets/js/ferramentas.js"></script>

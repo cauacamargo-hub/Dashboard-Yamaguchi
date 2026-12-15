@@ -140,7 +140,7 @@ window.Movimentos = {
     /** Valida e registra o movimento no banco */
     async registrar() {
         const btnReg = document.getElementById('btn-registrar-mov');
-        if (btnReg.disabled) return;
+        if (btnReg.disabled || !Acesso.podeGravar()) return;
         const ferramenta = document.getElementById('mov-ferramenta').selectedOptions[0];
         const tipo        = document.querySelector('input[name="mov-tipo"]:checked')?.value;
         const ferrId      = ferramenta?.value;

@@ -40,36 +40,7 @@ window.EmUso = {
      * @param {Array} movimentos - Todos os movimentos (ordenados do mais recente)
      * @returns {Array} Lista de movimentos de saída ainda em aberto
      */
-    calcularEmCampo(movimentos) {
-        const filas = new Map();
-        for (let i = movimentos.length - 1; i >= 0; i--) {
-            const movimento = movimentos[i];
-            const id = movimento.ferramenta_id;
-            if (!filas.has(id)) filas.set(id, { saidas: [], primeiraAberta: 0 });
-            const fila = filas.get(id);
-
-            if (movimento.tipo === 'saida') {
-                fila.saidas.push({ ...movimento });
-                continue;
-            }
-
-            // Entradas abatem as saídas mais antigas. O índice nunca revisita uma saída encerrada.
-            let restante = movimento.quantidade;
-            while (restante > 0 && fila.primeiraAberta < fila.saidas.length) {
-                const saida = fila.saidas[fila.primeiraAberta];
-                const abate = Math.min(saida.quantidade, restante);
-                saida.quantidade -= abate;
-                restante -= abate;
-                if (saida.quantidade === 0) fila.primeiraAberta++;
-            }
-        }
-
-        const abertas = [];
-        for (const fila of filas.values()) {
-            for (let i = fila.primeiraAberta; i < fila.saidas.length; i++) abertas.push(fila.saidas[i]);
-        }
-        return ordenarMovimentos(abertas).reverse();
-    },
+    calcularEmCampo: calcularSaidasAbertas,
 
     /**
      * Renderiza a tabela de ferramentas em campo.
@@ -169,9 +140,11 @@ window.EmUso = {
             botao.setAttribute('aria-label', `Devolver ${m.ferramenta_codigo || m.ferramenta_nome || 'ferramenta'}, ${m.quantidade} em aberto`);
             const cadastro = porId.get(m.ferramenta_id);
             if (cadastro) {
+                botao.disabled = !Acesso.podeGravar();
                 botao.addEventListener('click', () => this.registrarDevolucao(m, cadastro, ultimosIds.get(cadastro.id)));
             } else {
                 botao.disabled = true;
+                botao.dataset.cadastroExcluido = '';
                 botao.textContent = 'Cadastro excluído';
                 botao.removeAttribute('aria-label');
             }
@@ -204,7 +177,8 @@ window.EmUso = {
 
     /** Registra uma entrada pela fila de devoluções da ferramenta. */
     async registrarDevolucao(saida, ferramenta, ultimoMovimentoId) {
-        if (_registrandoDevolucao) return;
+        if (_registrandoDevolucao || !Acesso.podeGravar()) return;
+        const sessao = Acesso.sessao();
         _registrandoDevolucao = true;
         const nome = saida.ferramenta_nome || ferramenta.nome;
         try {
@@ -213,14 +187,14 @@ window.EmUso = {
                 `Devolver ${saida.quantidade} ${ferramenta.unidade} de "${nome}"? A entrada será aplicada às saídas mais antigas desta ferramenta.`,
                 'Registrar Entrada'
             );
-            if (!ok) return;
+            if (!ok || sessao !== Acesso.sessao()) return;
 
             const responsavel = await solicitarTexto(
                 'Responsável pela Devolução',
                 `Informe o nome de quem está devolvendo "${nome}".`,
                 'Ex: João Silva'
             );
-            if (!responsavel) return;
+            if (!responsavel || sessao !== Acesso.sessao()) return;
 
             await DB.adicionarMovimento({
                 ferramenta_id: ferramenta.id,

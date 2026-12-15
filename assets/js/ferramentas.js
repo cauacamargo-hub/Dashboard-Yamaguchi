@@ -189,6 +189,9 @@ window.Ferramentas = {
             excluir.dataset.acaoFerramenta = `excluir-${f.id}`;
             editar.setAttribute('aria-label', `Editar ${f.codigo}`);
             excluir.setAttribute('aria-label', `Excluir ${f.codigo}`);
+            editar.disabled = !Acesso.podeGravar();
+            excluir.hidden = Acesso.sessao()?.papel !== 'admin';
+            excluir.disabled = !Acesso.podeGravar(true);
             editar.addEventListener('click', () => this.abrirModal(f.id));
             excluir.addEventListener('click', () => this.excluir(f));
             return linha;
@@ -225,11 +228,12 @@ window.Ferramentas = {
     /** Abre o modal para adicionar (sem id) ou editar (com id) */
     async abrirModal(id = null) {
         const overlay = document.getElementById('overlay-ferramenta');
-        if (overlay.open || _abrindoFerramenta) return;
+        if (overlay.open || _abrindoFerramenta || !Acesso.podeGravar()) return;
+        const sessao = Acesso.sessao();
         _abrindoFerramenta = true;
         try {
             const original = id === null ? null : await DB.obterFerramenta(id);
-            if (App.paginaAtual !== 'ferramentas') return;
+            if (App.paginaAtual !== 'ferramentas' || sessao !== Acesso.sessao() || !Acesso.podeGravar()) return;
             if (id !== null && !original) throw new Error('Ferramenta não encontrada no banco de dados.');
             _ferramentaOriginal = original;
             document.getElementById('modal-ferramenta-title').textContent = original ? 'Editar Ferramenta' : 'Nova Ferramenta';
@@ -239,6 +243,9 @@ window.Ferramentas = {
                     document.getElementById(campoId).value = original[campo] ?? '';
                 }
             }
+            const saldo = document.getElementById('fer-qtd-atual');
+            saldo.readOnly = !Acesso.podeGravar(true);
+            if (saldo.readOnly && !original) saldo.value = '0';
             _dadosOriginaisModal = lerFormularioFerramenta();
             overlay.showModal();
         } catch (err) {
@@ -270,7 +277,7 @@ window.Ferramentas = {
     async salvar() {
         const btnSalvar = document.getElementById('btn-salvar-fer');
         const overlay = document.getElementById('overlay-ferramenta');
-        if (btnSalvar.disabled || !overlay.open) return;
+        if (btnSalvar.disabled || !overlay.open || !Acesso.podeGravar()) return;
 
         const atual = lerFormularioFerramenta();
         const original = _ferramentaOriginal;
@@ -335,12 +342,15 @@ window.Ferramentas = {
 
     /** Solicita confirmação e exclui a ferramenta (com verificação de integridade referencial) */
     async excluir(ferramenta) {
+        if (!Acesso.podeGravar(true)) return;
+        const sessao = Acesso.sessao();
         if (_confirmandoExclusao) return;
         _confirmandoExclusao = true;
         const { id, nome } = ferramenta;
         try {
             // Verifica se há movimentos associados (FK check)
             const numMovimentos = await DB.contarMovimentosPorFerramenta(id);
+            if (sessao !== Acesso.sessao()) return;
 
             if (numMovimentos > 0) {
                 const resposta = await confirmar(
@@ -358,6 +368,7 @@ window.Ferramentas = {
                 if (!ok) return;
             }
 
+            if (sessao !== Acesso.sessao()) return;
             await DB.excluirFerramenta(ferramenta, numMovimentos > 0);
             mostrarToast(`"${nome}" removida do estoque.`, 'success');
             await inventarioAlterado();

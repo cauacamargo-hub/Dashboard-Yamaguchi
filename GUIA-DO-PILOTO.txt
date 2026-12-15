@@ -1,0 +1,50 @@
+YAMAGUCHI DASHBOARD — GUIA RÁPIDO DO PILOTO
+
+1. Abrir e configurar
+   Extraia toda a pasta do ZIP. Abra index.html em uma janela normal do navegador.
+   Use o mesmo posto, navegador, perfil e caminho de arquivo durante o piloto.
+   Depois de extraído, o painel funciona sem internet.
+
+   O administrador configura o painel no posto. Escolha Configurar instalação.
+   Se já houver um Backup JSON para usar, escolha Restaurar backup. Nos dois
+   casos, crie duas senhas diferentes, com pelo menos 12 caracteres. Guarde o
+   código de recuperação fora do posto e entregue ao encarregado apenas a
+   senha dele. Se for usar uma base inicial, entre como Administrador e importe
+   o JSON em Relatórios. Confira saldos e histórico antes do primeiro turno.
+
+2. Usar os perfis
+   Encarregado: cadastra ferramentas, edita dados cadastrais e registra
+   entradas, saídas e devoluções. Para lançar o saldo inicial, registre uma
+   entrada. Administrador: também pode ajustar saldo, excluir cadastros sem
+   retiradas pendentes, restaurar backups e administrar o acesso. Use Bloquear
+   ao deixar o posto.
+
+   Durante o piloto, confira Em Uso com o controle paralelo de retiradas. O
+   painel usa as entradas para baixar as retiradas mais antigas da ferramenta,
+   inclusive quando a entrada veio de uma compra. Confira a pendência e a
+   máquina após devoluções fora de ordem.
+
+3. Fazer e restaurar backup
+   Em Relatórios, clique em Backup JSON, confira o download e guarde uma cópia
+   datada fora do computador do painel. Faça isso ao fim do turno e antes de
+   mudar de navegador, perfil ou pasta. O CSV serve para consulta em planilha.
+   Para recuperar estoque e histórico, use o JSON.
+
+   Com o Administrador ativo, abra Relatórios → Importar e confira as
+   contagens. Se já houver dados no painel, baixe o backup atual e confirme
+   que o arquivo foi salvo. A restauração substitui o estoque e o histórico.
+   Confira a base após a operação. Perfis, senhas e prazos pertencem à
+   instalação e não fazem parte do JSON.
+
+4. Vencimento e renovação
+   Os 30 dias do Administrador começam na configuração. Os 30 dias do
+   Encarregado começam no primeiro login. Quando o prazo de um perfil vence,
+   ele ainda pode entrar, consultar e exportar CSV e JSON. As gravações ficam
+   bloqueadas nesse perfil.
+
+   Para renovar, entre como Administrador, mesmo se o prazo dele já venceu.
+   Abra Administrar, escolha Iniciar novo período de 30 dias, selecione o
+   perfil e confirme com a senha de administrador. Se o relógio estiver
+   incorreto, corrija a hora do computador e use a opção de confirmar a correção
+   em Administrar. Para redefinir a senha do Administrador, use o código de
+   recuperação na tela de entrada.

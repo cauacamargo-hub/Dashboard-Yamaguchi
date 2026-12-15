@@ -934,3 +934,16 @@ body {
 }
 
 #grafico-movimentos-resumo ol { padding-inline-start: 24px; }
+
+/* Login e estados do piloto */
+body[data-painel-bloqueado] > :is(.main, .sidebar, .sidebar-overlay, .btn-hamburger, .skip-link, #avisos-painel),
+.btn[hidden], .acesso-entrada[hidden], .acesso-campos[hidden], #acesso-opcoes[hidden], #confirm-backup-verificado[hidden] {
+    display: none;
+}
+.acesso-entrada { width: min(100% - 32px, 460px); margin: auto; padding-block: 24px; }
+.acesso-campos { display: grid; gap: 14px; }
+#acesso-opcoes { min-width: 0; border: 0; }
+#acesso-opcoes legend { margin-bottom: 10px; }
+#acesso-erro:empty, #acesso-admin-erro:empty { display: none; }
+#acesso-erro, #acesso-admin-erro { color: var(--danger); }
+#acesso-codigo-gerado { overflow-wrap: anywhere; }

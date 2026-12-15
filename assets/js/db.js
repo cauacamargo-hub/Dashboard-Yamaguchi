@@ -11,7 +11,9 @@
  */
 
 const DB_NAME = 'YamaguchiDB';
-const DB_VERSION = 2;
+// Faz as versões anteriores fecharem a conexão antes de aplicar as regras do piloto.
+const DB_VERSION = 3;
+const CHAVE_REVISAO = 'revisaoInventario';
 const VERSAO_BACKUP = '1.0';
 
 // ============================================================
@@ -126,6 +128,33 @@ async function executarTransacao(stores, modo, executar) {
     });
 }
 
+/** Serializa autorização, revisão e alteração do inventário na mesma transação. */
+function gravarInventario(stores, admin, operacao, revisaoEsperada) {
+    const sessao = Acesso.sessao();
+    return executarTransacao([...stores, 'configuracoes'], 'readwrite', (tx, resultado, executar) => {
+        const config = tx.objectStore('configuracoes');
+        const acesso = config.get(Acesso.CHAVE);
+        const revisao = config.get(CHAVE_REVISAO);
+        revisao.onsuccess = () => executar(() => {
+            const controle = acesso.result;
+            const horarioAnterior = controle?.ultimoHorarioVisto;
+            const erro = Acesso.erroGravacao(controle, sessao, admin);
+            if (controle?.ultimoHorarioVisto !== horarioAnterior) config.put(controle, Acesso.CHAVE);
+            if (erro) {
+                // Mantém a observação do relógio mesmo quando a operação é recusada.
+                resultado(() => { throw new Error(erro); });
+                return;
+            }
+            const atual = revisao.result ?? 0;
+            if (revisaoEsperada !== undefined && revisaoEsperada !== atual) {
+                throw new Error('O inventário mudou. Baixe e confirme um novo backup antes de restaurar.');
+            }
+            operacao(tx, resultado, executar);
+            config.put(atual + 1, CHAVE_REVISAO);
+        });
+    });
+}
+
 /** Retorna todas as ferramentas cadastradas. */
 function listarFerramentas() {
     return executarTransacao('ferramentas', 'readonly', (tx, resultado) => {
@@ -144,7 +173,7 @@ function obterFerramenta(id) {
 
 function adicionarFerramenta(ferramenta) {
     validarSaldos(ferramenta);
-    return executarTransacao('ferramentas', 'readwrite', (tx, resultado) => {
+    return gravarInventario(['ferramentas'], ferramenta.qtd_atual !== 0, (tx, resultado) => {
         const request = tx.objectStore('ferramentas').add({
             ...ferramenta, data_cadastro: new Date().toISOString(),
         });
@@ -160,7 +189,7 @@ function validarSaldos({ qtd_atual, qtd_minima }) {
 
 /** Aplica os campos editados à versão atual do registro. */
 function atualizarFerramenta(original, alteracoes) {
-    return executarTransacao('ferramentas', 'readwrite', (tx, resultado, executar) => {
+    return gravarInventario(['ferramentas'], Object.hasOwn(alteracoes, 'qtd_atual'), (tx, resultado, executar) => {
         const store = tx.objectStore('ferramentas');
         const request = store.get(original.id);
         request.onsuccess = () => executar(() => {
@@ -184,13 +213,16 @@ function verificarIdentidadeFerramenta(atual, original) {
 }
 
 function excluirFerramenta(original, historicoConfirmado) {
-    return executarTransacao(['ferramentas', 'movimentos'], 'readwrite', (tx, resultado, executar) => {
+    return gravarInventario(['ferramentas', 'movimentos'], true, (tx, resultado, executar) => {
         const store = tx.objectStore('ferramentas');
         const ferramenta = store.get(original.id);
-        const historico = tx.objectStore('movimentos').index('ferramenta_id').count(original.id);
+        const historico = tx.objectStore('movimentos').index('ferramenta_id').getAll(original.id);
         historico.onsuccess = () => executar(() => {
             verificarIdentidadeFerramenta(ferramenta.result, original);
-            if (historico.result && !historicoConfirmado) {
+            if (calcularSaidasAbertas(ordenarMovimentos(historico.result)).length) {
+                throw new Error('Encerre as saídas em aberto em Em Uso antes de excluir a ferramenta.');
+            }
+            if (historico.result.length && !historicoConfirmado) {
                 throw new Error('Foram registrados movimentos para esta ferramenta. Confirme a exclusão novamente.');
             }
             store.delete(original.id);
@@ -226,6 +258,38 @@ function ordenarMovimentos(movimentos) {
     });
 }
 
+// A mesma regra FIFO alimenta Em Uso e protege a exclusão do cadastro.
+function calcularSaidasAbertas(movimentos) {
+    const filas = new Map();
+    for (let i = movimentos.length - 1; i >= 0; i--) {
+        const movimento = movimentos[i];
+        const id = movimento.ferramenta_id;
+        if (!filas.has(id)) filas.set(id, { saidas: [], primeiraAberta: 0 });
+        const fila = filas.get(id);
+
+        if (movimento.tipo === 'saida') {
+            fila.saidas.push({ ...movimento });
+            continue;
+        }
+
+        // Entradas abatem as saídas mais antigas. O índice nunca revisita uma saída encerrada.
+        let restante = movimento.quantidade;
+        while (restante > 0 && fila.primeiraAberta < fila.saidas.length) {
+            const saida = fila.saidas[fila.primeiraAberta];
+            const abate = Math.min(saida.quantidade, restante);
+            saida.quantidade -= abate;
+            restante -= abate;
+            if (saida.quantidade === 0) fila.primeiraAberta++;
+        }
+    }
+
+    const abertas = [];
+    for (const fila of filas.values()) {
+        for (let i = fila.primeiraAberta; i < fila.saidas.length; i++) abertas.push(fila.saidas[i]);
+    }
+    return ordenarMovimentos(abertas).reverse();
+}
+
 function prepararMovimento(movimento) {
     const quantidade = Number(movimento.quantidade);
     const ferramenta_id = Number(movimento.ferramenta_id);
@@ -258,7 +322,7 @@ function registrarMovimentoNosStores(ferramentas, movimentos, ferramenta, movime
 /** Registra o movimento e atualiza o estoque na mesma transação. */
 function adicionarMovimento(dados, { ferramentaOriginal, ultimoMovimentoId } = {}) {
     const movimento = prepararMovimento(dados);
-    return executarTransacao(['movimentos', 'ferramentas'], 'readwrite', (tx, resultado, executar) => {
+    return gravarInventario(['movimentos', 'ferramentas'], false, (tx, resultado, executar) => {
         const ferramentas = tx.objectStore('ferramentas');
         const movimentos = tx.objectStore('movimentos');
         const ferramenta = ferramentas.get(movimento.ferramenta_id);
@@ -288,11 +352,14 @@ function contarMovimentosPorFerramenta(id) {
     });
 }
 
-function lerInventario() {
-    return executarTransacao(['ferramentas', 'movimentos'], 'readonly', (tx, resultado) => {
+function lerInventario(comRevisao = false) {
+    const stores = comRevisao ? ['ferramentas', 'movimentos', 'configuracoes'] : ['ferramentas', 'movimentos'];
+    return executarTransacao(stores, 'readonly', (tx, resultado) => {
         const ferramentas = tx.objectStore('ferramentas').getAll();
         const movimentos = tx.objectStore('movimentos').getAll();
+        const revisao = comRevisao ? tx.objectStore('configuracoes').get(CHAVE_REVISAO) : null;
         resultado(() => ({
+            ...(revisao && { revisao: revisao.result ?? 0 }),
             ferramentas: ferramentas.result,
             movimentos: ordenarMovimentos(movimentos.result),
         }));
@@ -308,12 +375,17 @@ function lerInventario() {
  * Usado para gerar backup portátil (.json) para migração entre máquinas.
  * @returns {Promise<Object>} { ferramentas, movimentos, exportado_em, versao }
  */
+function montarBackup({ ferramentas, movimentos }) {
+    return { versao: VERSAO_BACKUP, exportado_em: new Date().toISOString(), ferramentas, movimentos };
+}
+
 async function exportarDados() {
-    return {
-        versao: VERSAO_BACKUP,
-        exportado_em: new Date().toISOString(),
-        ...await lerInventario(),
-    };
+    return montarBackup(await lerInventario());
+}
+
+async function prepararRestauracao() {
+    const inventario = await lerInventario(true);
+    return { revisao: inventario.revisao, backup: montarBackup(inventario) };
 }
 
 function dataHoraISO(valor) {
@@ -415,18 +487,18 @@ function validarBackup(dados) {
  * ATENÇÃO: Esta operação sobrescreve todos os dados existentes!
  * @param {Object} dados - Objeto gerado por exportarDados()
  */
-async function importarDados(dados) {
+async function importarDados(dados, { revisao, copiaConfirmada = false } = {}) {
     const { idParaReservar, movimentosSemFerramenta } = validarBackup(dados);
-    const db = await abrirBanco();
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction(['ferramentas', 'movimentos', 'bi_cache', 'configuracoes'], 'readwrite');
+    if (!Number.isSafeInteger(revisao) || revisao < 0) throw new Error('Confira a revisão atual antes de restaurar.');
+    return gravarInventario(['ferramentas', 'movimentos', 'bi_cache'], true, (tx, resultado, executar) => {
         const ferramentas = tx.objectStore('ferramentas');
         const movimentos = tx.objectStore('movimentos');
-        let falha;
-        tx.oncomplete = () => resolve({ movimentosSemFerramenta });
-        tx.onabort = () => reject(falha || tx.error || new Error('Restauração interrompida.'));
-
-        try {
+        const totalFerramentas = ferramentas.count();
+        const totalMovimentos = movimentos.count();
+        totalMovimentos.onsuccess = () => executar(() => {
+            if ((totalFerramentas.result || totalMovimentos.result) && !copiaConfirmada) {
+                throw new Error('Salve e confirme o backup do inventário atual antes de restaurar.');
+            }
             ferramentas.clear();
             movimentos.clear();
             dados.ferramentas.forEach(ferramenta => ferramentas.add(ferramenta));
@@ -438,25 +510,25 @@ async function importarDados(dados) {
             }
             tx.objectStore('bi_cache').clear();
             tx.objectStore('configuracoes').put(true, 'backupRestaurado');
-        } catch (err) {
-            falha = err;
-            tx.abort();
-        }
-    });
+            resultado(() => ({ movimentosSemFerramenta }));
+        });
+    }, revisao);
 }
 
 /** Semeia somente um inventário novo, em uma transação compartilhada entre abas. */
 function inicializarInventario(demoFerramentas, demoMovimentos) {
-    return executarTransacao(['ferramentas', 'movimentos', 'configuracoes'], 'readwrite', (tx, resultado, executar) => {
+    return gravarInventario(['ferramentas', 'movimentos'], true, (tx, resultado, executar) => {
         const ferramentas = tx.objectStore('ferramentas');
         const movimentos = tx.objectStore('movimentos');
         const configuracoes = tx.objectStore('configuracoes');
         const totalFerramentas = ferramentas.count();
         const totalMovimentos = movimentos.count();
         const restaurado = configuracoes.get('backupRestaurado');
+        const revisaoAnterior = configuracoes.get(CHAVE_REVISAO);
         const inicializado = configuracoes.get('inventarioInicializado');
         inicializado.onsuccess = () => executar(() => {
-            const semear = !inicializado.result && !restaurado.result && !totalFerramentas.result && !totalMovimentos.result;
+            const semear = !inicializado.result && !restaurado.result && !revisaoAnterior.result
+                && !totalFerramentas.result && !totalMovimentos.result;
             resultado(() => semear);
             if (inicializado.result) return;
 
@@ -498,6 +570,7 @@ window.DB = {
     contarMovimentosPorFerramenta,
     exportarDados,
     validarBackup,
+    prepararRestauracao,
     importarDados,
     lerInventario,
     inicializarInventario
