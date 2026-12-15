@@ -3,7 +3,7 @@
  * Uma versão nova aguarda o fechamento das abas da versão anterior.
  */
 const CACHE_PREFIX = `yamaguchi:${self.registration.scope}:`;
-const CACHE_VERSION = CACHE_PREFIX + '1.8';
+const CACHE_VERSION = CACHE_PREFIX + '1.11';
 
 // Lista de todos os assets a serem cacheados na instalação
 const ASSETS_TO_CACHE = [
@@ -26,7 +26,7 @@ const ASSETS_TO_CACHE = [
     './assets/js/bi.js',
     './assets/js/dashboard-bi.js',
     './assets/css/dashboard-bi.css',
-    './assets/img/logo.svg',
+    './assets/img/logo-yamaguchi.jpeg',
     './assets/img/icon-192.png',
     './assets/img/icon-512.png',
 ];

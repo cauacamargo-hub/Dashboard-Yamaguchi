@@ -661,6 +661,12 @@ function atualizarDataTopbar() {
 
 /** Ponto de entrada principal da aplicação */
 async function inicializar() {
+    document.querySelectorAll('.marca-yamaguchi img').forEach(imagem => {
+        const ocultarImagem = () => { imagem.hidden = true; };
+        imagem.addEventListener('error', ocultarImagem, { once: true });
+        if (imagem.complete && imagem.naturalWidth === 0) ocultarImagem();
+    });
+
     // Atualiza a data no topbar
     atualizarDataTopbar();
 
