@@ -10,7 +10,28 @@
  */
 
 // ID da ferramenta sendo editada (null = modo adição)
-let _editandoId = null;
+let _ferramentaOriginal = null;
+let _abrindoFerramenta = false;
+let _confirmandoExclusao = false;
+
+const camposFerramenta = {
+    codigo: 'fer-codigo',
+    nome: 'fer-nome',
+    categoria: 'fer-categoria',
+    tipo: 'fer-tipo',
+    unidade: 'fer-unidade',
+    qtd_minima: 'fer-qtd-min',
+    qtd_atual: 'fer-qtd-atual',
+    fornecedor: 'fer-fornecedor',
+    custo_unitario: 'fer-custo',
+    observacoes: 'fer-obs',
+};
+
+function lerFormularioFerramenta() {
+    return Object.fromEntries(Object.entries(camposFerramenta).map(([campo, id]) =>
+        [campo, document.getElementById(id).value]
+    ));
+}
 
 // Estado de paginação da tela de ferramentas
 const _fer = {
@@ -27,17 +48,16 @@ window.Ferramentas = {
 
     /** Carrega e renderiza a página de ferramentas */
     async carregar() {
+        const vigente = iniciarCarregamento('ferramentas');
         try {
             const ferramentas = await DB.listarFerramentas();
-            App.ferramentasCache = ferramentas;
-            _fer.todos     = ferramentas;
-            _fer.filtrados = ferramentas;
-            _fer.pagina    = 1;
+            if (!vigente()) return;
+            _fer.todos = ferramentas;
             atualizarBadgeSidebar(ferramentas);
-            this.renderizarTabela();
+            this.filtrar(false);
             this.registrarEventos();
         } catch (err) {
-            mostrarErroGranular(err, 'ferramentas-carregar');
+            if (vigente()) mostrarErroGranular(err, 'ferramentas-carregar');
         }
     },
 
@@ -60,15 +80,26 @@ window.Ferramentas = {
                 this.salvar();
             }},
             { element: btnFechar, event: 'click', handler: () => this.fecharModal() },
+            { element: overlay, event: 'keydown', handler: (e) => {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    this.fecharModal();
+                }
+            }},
+            { element: overlay, event: 'cancel', handler: (e) => {
+                e.preventDefault();
+                this.fecharModal();
+            }},
             { element: overlay, event: 'click', handler: (e) => {
-                if (e.target.id === 'overlay-ferramenta') this.fecharModal();
+                if (e.target === overlay) this.fecharModal();
             }},
         ]);
     },
 
     /** Filtra a tabela com base na busca e no filtro de categoria */
-    filtrar() {
-        const termo    = document.getElementById('busca-ferramenta').value.toLowerCase();
+    filtrar(reiniciarPagina = true) {
+        const termo    = document.getElementById('busca-ferramenta').value.trim().toLowerCase();
         const categoria = document.getElementById('filtro-categoria').value;
         let lista = _fer.todos;
 
@@ -80,7 +111,8 @@ window.Ferramentas = {
         );
 
         _fer.filtrados = lista;
-        _fer.pagina    = 1;  // Volta para a primeira página ao filtrar
+        const max = Math.ceil(lista.length / _fer.porPagina) || 1;
+        _fer.pagina = reiniciarPagina ? 1 : Math.min(_fer.pagina, max);
         this.renderizarTabela();
     },
 
@@ -90,8 +122,8 @@ window.Ferramentas = {
         const fim    = inicio + _fer.porPagina;
         const lista  = _fer.filtrados.slice(inicio, fim);
         const total  = _fer.filtrados.length;
-        const totalPaginas = Math.ceil(total / _fer.porPagina) || 1;
         const tbody = document.getElementById('ferramentas-tbody');
+        const foco = tbody.contains(document.activeElement) ? document.activeElement.dataset.acaoFerramenta : null;
 
         if (lista.length === 0) {
             tbody.innerHTML = `
@@ -106,72 +138,80 @@ window.Ferramentas = {
                         </div>
                     </td>
                 </tr>`;
-            this.renderizarPaginacao(0, 1);
+            if (foco) document.getElementById('btn-nova-ferramenta').focus();
+            this.renderizarPaginacao(0);
             return;
         }
 
-        tbody.innerHTML = lista.map(f => `
-            <tr>
-                <td class="font-mono">${f.codigo}</td>
+        const linhas = lista.map(f => {
+            const linha = document.createElement('tr');
+            linha.innerHTML = `
+                <td class="font-mono"></td>
                 <td>
-                    <div style="font-weight:600;">${f.nome}</div>
-                    ${f.fornecedor ? `<div style="font-size:11px;color:var(--text-muted);">${f.fornecedor}</div>` : ''}
+                    <div style="font-weight:600;"></div>
+                    <div style="font-size:11px;color:var(--text-muted);"></div>
                 </td>
-                <td><span class="badge badge-blue">${CATEGORIAS[f.categoria] || f.categoria}</span></td>
-                <td>${TIPOS[f.tipo] || f.tipo}</td>
-                <td style="font-weight:700;font-size:15px;">${f.qtd_atual} <span style="font-size:11px;font-weight:400;color:var(--text-muted);">${f.unidade}</span></td>
-                <td style="color:var(--text-muted);">${f.qtd_minima} ${f.unidade}</td>
-                <td style="color:var(--text-muted);font-size:12px;">${f.custo_unitario ? 'R$ ' + Number(f.custo_unitario).toLocaleString('pt-BR', {minimumFractionDigits:2}) : '—'}</td>
+                <td><span class="badge badge-blue"></span></td>
+                <td></td>
+                <td style="font-weight:700;font-size:15px;"><span style="font-size:11px;font-weight:400;color:var(--text-muted);"></span></td>
+                <td style="color:var(--text-muted);"></td>
+                <td style="color:var(--text-muted);font-size:12px;"></td>
                 <td>${badgeEstoque(f)}</td>
                 <td>
                     <div class="gap-8">
-                        <button class="btn btn-ghost btn-sm btn-icon" title="Editar" onclick="Ferramentas.abrirModal(${f.id})">
+                        <button class="btn btn-ghost btn-sm btn-icon" title="Editar">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
                                 <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
                                 <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
                             </svg>
                         </button>
-                        <button class="btn btn-sm btn-icon" style="background:var(--danger-light);color:var(--danger);border:none;" title="Excluir" onclick="Ferramentas.excluir(${f.id}, '${f.nome.replace(/'/g,"\\'")}')">
+                        <button class="btn btn-sm btn-icon" style="background:var(--danger-light);color:var(--danger);border:none;" title="Excluir">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
                                 <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
                                 <path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/>
                             </svg>
                         </button>
                     </div>
-                </td>
-            </tr>
-        `).join('');
+                </td>`;
+            const [codigo, identificacao, categoria, tipo, atual, minima, custo] = linha.cells;
+            codigo.textContent = f.codigo;
+            identificacao.firstElementChild.textContent = f.nome;
+            identificacao.lastElementChild.textContent = f.fornecedor || '';
+            identificacao.lastElementChild.hidden = !f.fornecedor;
+            categoria.firstElementChild.textContent = Object.prototype.hasOwnProperty.call(CATEGORIAS, f.categoria) ? CATEGORIAS[f.categoria] : f.categoria;
+            tipo.textContent = Object.prototype.hasOwnProperty.call(TIPOS, f.tipo) ? TIPOS[f.tipo] : f.tipo;
+            atual.prepend(`${f.qtd_atual} `);
+            atual.firstElementChild.textContent = f.unidade;
+            minima.textContent = `${f.qtd_minima} ${f.unidade}`;
+            custo.textContent = f.custo_unitario != null ? 'R$ ' + Number(f.custo_unitario).toLocaleString('pt-BR', {minimumFractionDigits: 2}) : '—';
+            const [editar, excluir] = linha.querySelectorAll('button');
+            editar.dataset.acaoFerramenta = `editar-${f.id}`;
+            excluir.dataset.acaoFerramenta = `excluir-${f.id}`;
+            editar.setAttribute('aria-label', `Editar ${f.codigo}`);
+            excluir.setAttribute('aria-label', `Excluir ${f.codigo}`);
+            editar.addEventListener('click', () => this.abrirModal(f.id));
+            excluir.addEventListener('click', () => this.excluir(f));
+            return linha;
+        });
+        tbody.replaceChildren(...linhas);
+        if (foco) {
+            (tbody.querySelector(`[data-acao-ferramenta="${CSS.escape(foco)}"]`) ||
+                document.getElementById('btn-nova-ferramenta')).focus();
+        }
 
         // Renderiza a paginação abaixo da tabela
-        this.renderizarPaginacao(total, totalPaginas);
+        this.renderizarPaginacao(total);
     },
 
     /** Renderiza os controles de paginação */
-    renderizarPaginacao(total, totalPaginas) {
-        const el = document.getElementById('fer-paginacao');
-        if (!el) return;
-        if (total === 0 || totalPaginas <= 1) { el.innerHTML = ''; return; }
-
-        const inicio = Math.min((_fer.pagina - 1) * _fer.porPagina + 1, total);
-        const fim    = Math.min(_fer.pagina * _fer.porPagina, total);
-
-        let pagBtns = '';
-        const range = 2;
-        for (let i = 1; i <= totalPaginas; i++) {
-            if (i === 1 || i === totalPaginas || (i >= _fer.pagina - range && i <= _fer.pagina + range)) {
-                pagBtns += `<button class="page-btn ${i === _fer.pagina ? 'active' : ''}" onclick="Ferramentas.irPara(${i})">${i}</button>`;
-            } else if (i === _fer.pagina - range - 1 || i === _fer.pagina + range + 1) {
-                pagBtns += `<span style="padding:5px 4px;color:var(--text-muted);">…</span>`;
-            }
-        }
-
-        el.innerHTML = `
-            <span>Exibindo ${inicio}–${fim} de ${total}</span>
-            <div class="pagination-btns">
-                <button class="page-btn" onclick="Ferramentas.irPara(${_fer.pagina - 1})" ${_fer.pagina === 1 ? 'disabled style="opacity:.4;cursor:not-allowed"' : ''}>‹ Anterior</button>
-                ${pagBtns}
-                <button class="page-btn" onclick="Ferramentas.irPara(${_fer.pagina + 1})" ${_fer.pagina === totalPaginas ? 'disabled style="opacity:.4;cursor:not-allowed"' : ''}>Próximo ›</button>
-            </div>`;
+    renderizarPaginacao(total) {
+        renderizarPaginacao(document.getElementById('fer-paginacao'), {
+            pagina: _fer.pagina,
+            porPagina: _fer.porPagina,
+            total,
+            irPara: pagina => this.irPara(pagina),
+            mostrarPaginaUnica: false,
+        });
     },
 
     /** Navega para uma página específica da listagem de ferramentas */
@@ -184,41 +224,36 @@ window.Ferramentas = {
 
     /** Abre o modal para adicionar (sem id) ou editar (com id) */
     async abrirModal(id = null) {
-        _editandoId = id;
-        document.getElementById('modal-ferramenta-title').textContent = id ? 'Editar Ferramenta' : 'Nova Ferramenta';
-        document.getElementById('form-ferramenta').reset();
-
-        if (id) {
-            // Modo edição: busca os dados e preenche o formulário
-            const f = await DB.obterFerramenta(id);
-            if (!f) return;
-            document.getElementById('fer-codigo').value     = f.codigo;
-            document.getElementById('fer-nome').value       = f.nome;
-            document.getElementById('fer-categoria').value  = f.categoria;
-            document.getElementById('fer-tipo').value       = f.tipo;
-            document.getElementById('fer-unidade').value    = f.unidade;
-            document.getElementById('fer-qtd-min').value    = f.qtd_minima;
-            document.getElementById('fer-qtd-atual').value  = f.qtd_atual;
-            document.getElementById('fer-fornecedor').value = f.fornecedor || '';
-            document.getElementById('fer-custo').value      = f.custo_unitario || '';
-            document.getElementById('fer-obs').value        = f.observacoes || '';
+        const overlay = document.getElementById('overlay-ferramenta');
+        if (overlay.open || _abrindoFerramenta) return;
+        _abrindoFerramenta = true;
+        try {
+            const original = id === null ? null : await DB.obterFerramenta(id);
+            if (App.paginaAtual !== 'ferramentas') return;
+            if (id !== null && !original) throw new Error('Ferramenta não encontrada no banco de dados.');
+            _ferramentaOriginal = original;
+            document.getElementById('modal-ferramenta-title').textContent = original ? 'Editar Ferramenta' : 'Nova Ferramenta';
+            document.getElementById('form-ferramenta').reset();
+            if (original) {
+                for (const [campo, campoId] of Object.entries(camposFerramenta)) {
+                    document.getElementById(campoId).value = original[campo] ?? '';
+                }
+            }
+            _dadosOriginaisModal = lerFormularioFerramenta();
+            overlay.showModal();
+        } catch (err) {
+            mostrarErroGranular(err, 'ferramenta-abrir');
+        } finally {
+            _abrindoFerramenta = false;
         }
-
-        // Salva estado inicial para detectar alterações (dirty-check)
-        _dadosOriginaisModal = document.getElementById('form-ferramenta').innerHTML;
-
-        document.getElementById('overlay-ferramenta').classList.add('open');
-        // Foca no primeiro campo lógico do formulário
-        setTimeout(() => document.getElementById('fer-codigo').focus(), 50);
     },
 
-    /** Fecha o modal de ferramenta, com confirmação se houver dados não salvos */
+    /** Fecha o modal de ferramenta, com confirmação se houver dados não salvos. */
     async fecharModal() {
-        // Dirty-check: verifica se o formulário foi modificado
-        const estadoAtual = document.getElementById('form-ferramenta').innerHTML;
-        const sujo = _dadosOriginaisModal !== null && estadoAtual !== _dadosOriginaisModal;
-
-        if (sujo) {
+        const overlay = document.getElementById('overlay-ferramenta');
+        if (!overlay.open || document.getElementById('btn-salvar-fer').disabled) return;
+        const atual = lerFormularioFerramenta();
+        if (Object.keys(atual).some(campo => atual[campo] !== _dadosOriginaisModal[campo])) {
             const descartar = await confirmar(
                 'Descartar alterações?',
                 'Você tem alterações não salvas. Deseja descartar e fechar?',
@@ -226,89 +261,83 @@ window.Ferramentas = {
             );
             if (!descartar) return;
         }
-
-        document.getElementById('overlay-ferramenta').classList.remove('open');
-        _editandoId = null;
+        overlay.close();
+        _ferramentaOriginal = null;
         _dadosOriginaisModal = null;
     },
 
     /** Valida e salva (add ou update) a ferramenta do formulário */
     async salvar() {
-        const codigo = document.getElementById('fer-codigo').value.trim().toUpperCase();
-        const nome = document.getElementById('fer-nome').value.trim();
-        const qtdMin = Number(document.getElementById('fer-qtd-min').value);
-        const qtdAtual = Number(document.getElementById('fer-qtd-atual').value);
-        const custo = document.getElementById('fer-custo').value ? Number(document.getElementById('fer-custo').value) : null;
+        const btnSalvar = document.getElementById('btn-salvar-fer');
+        const overlay = document.getElementById('overlay-ferramenta');
+        if (btnSalvar.disabled || !overlay.open) return;
 
-        // Validações rigorosas para evitar corrupção
-        if (!codigo || codigo.length < 2 || codigo.length > 50) {
+        const atual = lerFormularioFerramenta();
+        const original = _ferramentaOriginal;
+        const mudou = campo => !original || atual[campo] !== _dadosOriginaisModal[campo];
+        const dados = {
+            ...atual,
+            codigo: atual.codigo.trim().toUpperCase(),
+            nome: atual.nome.trim(),
+            qtd_minima: Number(atual.qtd_minima),
+            qtd_atual: Number(atual.qtd_atual),
+            fornecedor: atual.fornecedor.trim().slice(0, 100),
+            custo_unitario: atual.custo_unitario === '' ? null : Number(atual.custo_unitario),
+            observacoes: atual.observacoes.trim().slice(0, 500),
+        };
+        const qtdValida = campo => atual[campo] !== '' && Number.isSafeInteger(dados[campo])
+            && dados[campo] >= 0 && dados[campo] <= 999999;
+
+        if (mudou('codigo') && (dados.codigo.length < 2 || dados.codigo.length > 50)) {
             mostrarToast('Código obrigatório (2-50 caracteres).', 'warning');
             return;
         }
-        if (!nome || nome.length < 3 || nome.length > 200) {
+        if (mudou('nome') && (dados.nome.length < 3 || dados.nome.length > 200)) {
             mostrarToast('Nome obrigatório (3-200 caracteres).', 'warning');
             return;
         }
-        if (!document.getElementById('fer-categoria').value) {
-            mostrarToast('Selecione uma categoria.', 'warning');
+        if (!dados.categoria || !dados.tipo || !dados.unidade) {
+            mostrarToast('Selecione categoria, tipo e unidade.', 'warning');
             return;
         }
-        if (!document.getElementById('fer-tipo').value) {
-            mostrarToast('Selecione um tipo.', 'warning');
+        if (['qtd_minima', 'qtd_atual'].some(campo => mudou(campo) && !qtdValida(campo))) {
+            mostrarToast('Quantidades de estoque: informe um inteiro de 0 a 999.999.', 'warning');
             return;
         }
-        if (isNaN(qtdMin) || qtdMin < 0 || !Number.isInteger(qtdMin) || qtdMin > 999999) {
-            mostrarToast('Quantidade mínima: número inteiro não-negativo (máx 999.999).', 'warning');
-            return;
-        }
-        if (isNaN(qtdAtual) || qtdAtual < 0 || !Number.isInteger(qtdAtual) || qtdAtual > 999999) {
-            mostrarToast('Quantidade atual: número inteiro não-negativo (máx 999.999).', 'warning');
-            return;
-        }
-        if (custo !== null && (isNaN(custo) || custo < 0 || custo > 999999.99)) {
-            mostrarToast('Custo unitário: número positivo (máx R$ 999.999,99).', 'warning');
+        const custo = dados.custo_unitario;
+        if (mudou('custo_unitario') && custo !== null && (!Number.isFinite(custo) || custo < 0 || custo > 999999.99)) {
+            mostrarToast('Custo unitário: informe um valor de R$ 0 a R$ 999.999,99.', 'warning');
             return;
         }
 
-        const dados = {
-            codigo,
-            nome,
-            categoria:      document.getElementById('fer-categoria').value,
-            tipo:           document.getElementById('fer-tipo').value,
-            unidade:        document.getElementById('fer-unidade').value,
-            qtd_minima:     qtdMin,
-            qtd_atual:      qtdAtual,
-            fornecedor:     document.getElementById('fer-fornecedor').value.trim().slice(0, 100),
-            custo_unitario: custo,
-            observacoes:    document.getElementById('fer-obs').value.trim().slice(0, 500),
-        };
-
+        const focoNoBotao = document.activeElement === btnSalvar;
+        btnSalvar.disabled = true;
         try {
-            const btnSalvar = document.getElementById('btn-salvar-fer');
-            btnSalvar.disabled = true;
-
-            if (_editandoId) {
-                // Atualiza ferramenta existente preservando data_cadastro
-                const original = await DB.obterFerramenta(_editandoId);
-                await DB.atualizarFerramenta({ ...original, ...dados });
-                mostrarToast(`"${dados.nome}" atualizada com sucesso!`, 'success');
+            if (original) {
+                const alteracoes = Object.fromEntries(Object.entries(dados).filter(([campo]) => mudou(campo)));
+                await DB.atualizarFerramenta(original, alteracoes);
             } else {
                 await DB.adicionarFerramenta(dados);
-                mostrarToast(`"${dados.nome}" cadastrada com sucesso!`, 'success');
             }
 
-            btnSalvar.disabled = false;
-            this.fecharModal();
-            await this.carregar();
-
+            overlay.close();
+            _ferramentaOriginal = null;
+            _dadosOriginaisModal = null;
+            mostrarToast(original ? 'Ferramenta atualizada com sucesso!' : 'Ferramenta cadastrada com sucesso!');
+            await inventarioAlterado();
         } catch (err) {
             mostrarErroGranular(err, 'ferramentas-salvar');
-            document.getElementById('btn-salvar-fer').disabled = false;
+        } finally {
+            btnSalvar.disabled = false;
+            if (overlay.open && focoNoBotao && !overlay.contains(document.activeElement)) btnSalvar.focus();
         }
     },
 
     /** Solicita confirmação e exclui a ferramenta (com verificação de integridade referencial) */
-    async excluir(id, nome) {
+    async excluir(ferramenta) {
+        if (_confirmandoExclusao) return;
+        _confirmandoExclusao = true;
+        const { id, nome } = ferramenta;
         try {
             // Verifica se há movimentos associados (FK check)
             const numMovimentos = await DB.contarMovimentosPorFerramenta(id);
@@ -329,12 +358,13 @@ window.Ferramentas = {
                 if (!ok) return;
             }
 
-            await DB.excluirFerramenta(id);
+            await DB.excluirFerramenta(ferramenta, numMovimentos > 0);
             mostrarToast(`"${nome}" removida do estoque.`, 'success');
-            await this.carregar();
+            await inventarioAlterado();
         } catch (err) {
-            mostrarToast(`Erro ao excluir: ${err.message || 'Verifique o console.'}`, 'error');
-            console.error('Erro na exclusão de ferramenta:', err);
+            mostrarErroGranular(err, 'ferramenta-excluir');
+        } finally {
+            _confirmandoExclusao = false;
         }
     }
 };

@@ -2,7 +2,7 @@
 
 ## Visão Geral
 
-Aplicação portátil de inventário para ferramentas de usinagem (tornos convencionais, CNC e centros de usinagem). Roda **100% offline** no navegador — sem instalação de servidor ou dependências externas.
+Aplicação portátil de inventário para ferramentas de usinagem (tornos convencionais, CNC e centros de usinagem). Pode ser aberta pelo arquivo local, com Chart.js e Inter incluídos na pasta. A instalação como PWA é opcional e requer HTTPS ou localhost.
 
 ---
 
@@ -13,8 +13,7 @@ Aplicação portátil de inventário para ferramentas de usinagem (tornos conven
 3. Na **primeira execução**, dados de demonstração são carregados automaticamente
 4. Todos os dados ficam salvos no **IndexedDB** do navegador local
 
-> ⚠️ Os dados ficam vinculados ao perfil do navegador naquela máquina.  
-> Para migrar entre computadores, use **Relatórios → Backup JSON** e **Importar**.
+> Os dados ficam vinculados ao perfil e à origem aberta no navegador. Gere um **Backup JSON** antes de trocar de navegador, mudar de origem ou limpar os dados do site. Para restaurar, use **Relatórios → Importar**.
 
 ---
 
@@ -23,19 +22,14 @@ Aplicação portátil de inventário para ferramentas de usinagem (tornos conven
 ```
 DashboardYamaguchi/
 ├── index.html              ← Abrir no navegador (ponto de entrada)
-├── README.md               ← Este arquivo
+├── README.md               ← Guia de uso
+├── AUDITORIA-QA.md          ← Achados, correções e roteiro de testes
+├── manifest.json e sw.js    ← Instalação e cache da PWA
 └── assets/
-    ├── css/
-    │   └── style.css       ← Design system (variáveis, layout, componentes)
-    ├── js/
-    │   ├── db.js           ← Banco de dados (IndexedDB) — toda a lógica de dados
-    │   ├── app.js          ← Roteamento SPA, inicialização, utilitários globais
-    │   ├── dashboard.js    ← Módulo: Visão Geral (KPIs + gráfico + alertas)
-    │   ├── ferramentas.js  ← Módulo: Cadastro de ferramentas (CRUD)
-    │   ├── movimentos.js   ← Módulo: Entrada/Saída de ferramentas
-    │   └── relatorios.js   ← Módulo: Histórico + exportação CSV/JSON
-    └── img/
-        └── logo.svg        ← Logo vetorial Yamaguchi
+    ├── css/                 ← Layout, componentes e fontes locais
+    ├── js/                  ← IndexedDB, navegação, telas e Chart.js
+    ├── fonts/               ← Inter
+    └── img/                 ← Logo e ícones
 ```
 
 ---
@@ -75,12 +69,17 @@ DashboardYamaguchi/
 - Campos de máquina destino e previsão de retorno (para saídas)
 - Lista dos 15 movimentos mais recentes
 
+### Em Uso e Analytics
+
+- **Em Uso** exibe saídas pendentes, prazos de retorno e devolução rápida. Entradas abatem as saídas mais antigas da mesma ferramenta.
+- **Analytics** agrega estoque, movimentações, fornecedores, máquinas e custos.
+
 ### 📊 Relatórios
 - Tabela paginada (15 por página) de todo o histórico
 - Filtros: texto livre, tipo (entrada/saída), data inicial, data final
 - **Exportar CSV**: baixa o histórico filtrado em formato compatível com Excel
 - **Backup JSON**: exporta todo o banco de dados para arquivo `.json`
-- **Importar**: restaura um backup `.json` (substitui todos os dados)
+- **Importar**: valida o arquivo `.json`, mostra a contagem de itens e oferece **Baixar backup atual** antes de substituir estoque e histórico. A restauração preserva o histórico de ferramentas excluídas.
 
 ---
 
@@ -92,19 +91,19 @@ DashboardYamaguchi/
 | CSS3 | — | Design system com variáveis CSS |
 | JavaScript ES6+ | — | Lógica dos módulos |
 | IndexedDB | API nativa | Banco de dados local offline |
-| Chart.js | 4.4.0 | Gráficos (via CDN) |
-| Inter (Google Fonts) | — | Tipografia |
+| Chart.js | 4.4.0 | Gráficos com script local |
+| Inter (WOFF2 local) | — | Tipografia |
 
-> **Modo offline completo**: Se não houver internet, o Chart.js não carregará mas tudo mais funcionará normalmente. Para uso garantidamente offline, baixe o `chart.umd.min.js` e ajuste o `<script src>` no `index.html`.
+> **Modo offline**. Ao abrir pelo arquivo, mantenha a pasta `assets/` junto do `index.html`. No modo PWA, abra o painel uma vez com o servidor acessível para concluir o cache local. Quando houver uma atualização da PWA, feche as abas do painel e abra novamente.
 
 ---
 
 ## Como Adicionar uma Nova Tela (para futuros desenvolvedores)
 
-1. Adicione um `<div class="nav-item" data-page="NOME_PAGINA">` no sidebar em `index.html`
+1. Adicione um `<button type="button" class="nav-item" data-page="NOME_PAGINA">` no sidebar em `index.html`
 2. Adicione um `<div class="page" id="page-NOME_PAGINA">` no conteúdo de `index.html`
 3. Crie o arquivo `assets/js/NOME_PAGINA.js` com o objeto `window.NomePagina = { carregar() {...} }`
-4. Registre o loader no objeto `loaders` dentro da função `navegarPara()` em `app.js`
+4. Registre o loader no objeto `loaders` dentro da função `recarregarPagina()` em `app.js`
 5. Inclua o `<script src="assets/js/NOME_PAGINA.js">` no final do `index.html`
 
 ---
@@ -126,18 +125,13 @@ DashboardYamaguchi/
 
 ## Compatibilidade
 
-| Navegador | Suporte |
-|---|---|
-| Chrome 90+ | ✅ Completo |
-| Edge 90+ | ✅ Completo |
-| Firefox 88+ | ✅ Completo |
-| Opera 76+ | ✅ Completo |
-| Safari (modo privado) | ⚠️ IndexedDB não persiste |
+Use versões atuais de Chrome, Edge ou Firefox, com IndexedDB e diálogos nativos habilitados. O modo privado pode limitar a persistência dos dados. Para validar uma instalação, consulte a matriz e o comando em [Auditoria e QA](AUDITORIA-QA.md).
 
 ---
 
 ## Autor e Versão
 
+- **Desenvolvimento**: Cauã Victor Camargo · Quadscore
 - **Versão**: 1.0
 - **Empresa**: Yamaguchi
 - **Data**: Junho 2026

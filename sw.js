@@ -1,15 +1,9 @@
 /**
- * sw.js — Service Worker
- * Dashboard Yamaguchi — Controle de Ferramentas de Usinagem
- *
- * Estratégia: Cache-First com atualização automática ao recarregar.
- * - Na instalação: faz pré-cache de todos os assets estáticos.
- * - Em fetch: serve do cache; atualiza o cache em background.
- * - Ao ativar nova versão: limpa caches antigos automaticamente.
+ * Mantém um snapshot completo dos arquivos locais para uso offline.
+ * Uma versão nova aguarda o fechamento das abas da versão anterior.
  */
-
-// Incrementar este número força a re-instalação e limpeza do cache antigo
-const CACHE_VERSION = 'yamaguchi-v1.2'; // Incrementado para forçar re-cache com novos arquivos
+const CACHE_PREFIX = `yamaguchi:${self.registration.scope}:`;
+const CACHE_VERSION = CACHE_PREFIX + '1.6';
 
 // Lista de todos os assets a serem cacheados na instalação
 const ASSETS_TO_CACHE = [
@@ -36,77 +30,34 @@ const ASSETS_TO_CACHE = [
     './assets/img/icon-512.png',
 ];
 
-// ============================================================
-// INSTALAÇÃO — pré-cache de todos os assets
-// ============================================================
-self.addEventListener('install', (event) => {
-    event.waitUntil(
-        caches.open(CACHE_VERSION).then((cache) => {
-            console.log('[SW] Pré-cache inicial...');
-            // Adiciona cada asset individualmente para não falhar tudo se um falhar
-            return Promise.allSettled(
-                ASSETS_TO_CACHE.map(url =>
-                    cache.add(url).catch(err =>
-                        console.warn(`[SW] Não cacheado: ${url}`, err)
-                    )
-                )
-            );
-        }).then(() => {
-            console.log('[SW] Instalação concluída.');
-            // Força ativação imediata sem esperar o browser fechar outras abas
-            return self.skipWaiting();
-        })
-    );
+const urls = ASSETS_TO_CACHE.map(path => new URL(path, self.registration.scope).href);
+const assets = new Set(urls);
+const entrada = new URL('./index.html', self.registration.scope).href;
+const raiz = self.registration.scope;
+
+self.addEventListener('install', event => {
+    event.waitUntil(caches.open(CACHE_VERSION).then(cache =>
+        cache.addAll(urls.map(url => new Request(url, { cache: 'reload' })))
+    ));
 });
 
-// ============================================================
-// ATIVAÇÃO — limpa caches de versões anteriores
-// ============================================================
-self.addEventListener('activate', (event) => {
-    event.waitUntil(
-        caches.keys().then((cacheNames) => {
-            return Promise.all(
-                cacheNames
-                    .filter(name => name !== CACHE_VERSION)
-                    .map(name => {
-                        console.log('[SW] Removendo cache antigo:', name);
-                        return caches.delete(name);
-                    })
-            );
-        }).then(() => {
-            console.log('[SW] Ativado. Controlando todas as abas.');
-            // Assume controle imediato de todas as abas abertas
-            return self.clients.claim();
-        })
-    );
+self.addEventListener('activate', event => {
+    event.waitUntil((async () => {
+        const nomes = await caches.keys();
+        await Promise.all(nomes.filter(nome => nome.startsWith(CACHE_PREFIX) && nome !== CACHE_VERSION)
+            .map(nome => caches.delete(nome)));
+        await self.clients.claim();
+    })());
 });
 
-// ============================================================
-// FETCH — estratégia Stale-While-Revalidate
-// Cache-first para resposta rápida, atualiza em background.
-// ============================================================
-self.addEventListener('fetch', (event) => {
-    // Ignora requisições não-GET e cross-origin (ex: Google Fonts, CDNs)
+self.addEventListener('fetch', event => {
     if (event.request.method !== 'GET') return;
     const url = new URL(event.request.url);
-    if (url.origin !== location.origin) return;
-
-    event.respondWith(
-        caches.open(CACHE_VERSION).then(async (cache) => {
-            const cached = await cache.match(event.request);
-
-            // Busca na rede em background para manter o cache atualizado
-            const networkFetch = fetch(event.request)
-                .then((networkResponse) => {
-                    if (networkResponse && networkResponse.status === 200) {
-                        cache.put(event.request, networkResponse.clone());
-                    }
-                    return networkResponse;
-                })
-                .catch(() => null); // Rede indisponível: sem problema, usa cache
-
-            // Retorna do cache imediatamente se disponível; senão aguarda a rede
-            return cached || networkFetch;
-        })
-    );
+    if (event.request.mode === 'navigate') url.search = '';
+    const cacheKey = url.href === raiz ? entrada : url.href;
+    if (!assets.has(cacheKey)) return;
+    event.respondWith((async () => {
+        const cache = await caches.open(CACHE_VERSION);
+        return await cache.match(cacheKey) || fetch(event.request);
+    })());
 });

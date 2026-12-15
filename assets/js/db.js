@@ -11,7 +11,8 @@
  */
 
 const DB_NAME = 'YamaguchiDB';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
+const VERSAO_BACKUP = '1.0';
 
 // ============================================================
 // CACHE DA CONEXÃO IDB
@@ -72,15 +73,25 @@ function abrirBanco() {
                 store.createIndex('date', 'date', { unique: false });
                 store.createIndex('expires_at', 'expires_at', { unique: false });
             }
+
+            if (!db.objectStoreNames.contains('configuracoes')) {
+                db.createObjectStore('configuracoes');
+            }
         };
 
         request.onsuccess  = (e) => {
             // Armazena em cache e registra limpeza ao fechar
             _dbInstance = e.target.result;
-            _dbInstance.onclose = () => { _dbInstance = null; };
+            const instancia = _dbInstance;
+            instancia.onclose = () => { _dbInstance = null; };
+            instancia.onversionchange = () => {
+                instancia.close();
+                _dbInstance = null;
+            };
             resolve(_dbInstance);
         };
         request.onerror    = (e) => reject(e.target.error);
+        request.onblocked  = () => reject(new Error('Feche as outras abas do painel e recarregue para atualizar o banco.'));
     });
 }
 
@@ -88,176 +99,203 @@ function abrirBanco() {
 // OPERAÇÕES DE FERRAMENTAS (CRUD)
 // ============================================================
 
-/** Retorna todas as ferramentas cadastradas. */
-async function listarFerramentas() {
+/** Resolve após o commit e propaga a causa de um aborto. */
+async function executarTransacao(stores, modo, executar) {
     const db = await abrirBanco();
     return new Promise((resolve, reject) => {
-        const tx      = db.transaction('ferramentas', 'readonly');
+        const tx = db.transaction(stores, modo);
+        let obterResultado;
+        let falha;
+        tx.oncomplete = () => {
+            try {
+                resolve(obterResultado?.());
+            } catch (err) {
+                reject(err);
+            }
+        };
+        tx.onabort = () => reject(falha || tx.error || new Error('Operação interrompida no banco de dados.'));
+        const executarComSeguranca = operacao => {
+            try {
+                operacao();
+            } catch (err) {
+                falha = err;
+                tx.abort();
+            }
+        };
+        executarComSeguranca(() => executar(tx, resultado => { obterResultado = resultado; }, executarComSeguranca));
+    });
+}
+
+/** Retorna todas as ferramentas cadastradas. */
+function listarFerramentas() {
+    return executarTransacao('ferramentas', 'readonly', (tx, resultado) => {
         const request = tx.objectStore('ferramentas').getAll();
-        request.onsuccess = () => resolve(request.result);
-        request.onerror   = () => reject(request.error);
+        resultado(() => request.result);
     });
 }
 
 /** Retorna uma ferramenta pelo seu ID. */
-async function obterFerramenta(id) {
-    const db = await abrirBanco();
-    return new Promise((resolve, reject) => {
-        const tx      = db.transaction('ferramentas', 'readonly');
+function obterFerramenta(id) {
+    return executarTransacao('ferramentas', 'readonly', (tx, resultado) => {
         const request = tx.objectStore('ferramentas').get(Number(id));
-        request.onsuccess = () => resolve(request.result);
-        request.onerror   = () => reject(request.error);
+        resultado(() => request.result);
     });
 }
 
-/**
- * Adiciona uma nova ferramenta ao estoque.
- * @param {Object} ferramenta - Dados da ferramenta (sem id e sem data_cadastro)
- * @returns {Promise<number>} ID gerado
- */
-async function adicionarFerramenta(ferramenta) {
-    const db = await abrirBanco();
-    return new Promise((resolve, reject) => {
-        const tx      = db.transaction('ferramentas', 'readwrite');
-        // Registra a data de cadastro automaticamente
-        ferramenta.data_cadastro = new Date().toISOString();
-        const request = tx.objectStore('ferramentas').add(ferramenta);
-        request.onsuccess = () => resolve(request.result);
-        request.onerror   = () => reject(request.error);
+function adicionarFerramenta(ferramenta) {
+    validarSaldos(ferramenta);
+    return executarTransacao('ferramentas', 'readwrite', (tx, resultado) => {
+        const request = tx.objectStore('ferramentas').add({
+            ...ferramenta, data_cadastro: new Date().toISOString(),
+        });
+        resultado(() => request.result);
     });
 }
 
-/**
- * Atualiza os dados de uma ferramenta existente (requer campo `id`).
- * @param {Object} ferramenta - Dados completos com id
- */
-async function atualizarFerramenta(ferramenta) {
-    const db = await abrirBanco();
-    return new Promise((resolve, reject) => {
-        const tx      = db.transaction('ferramentas', 'readwrite');
-        const request = tx.objectStore('ferramentas').put(ferramenta);
-        request.onsuccess = () => resolve(request.result);
-        request.onerror   = () => reject(request.error);
+function validarSaldos({ qtd_atual, qtd_minima }) {
+    if (![qtd_atual, qtd_minima].every(valor => Number.isSafeInteger(valor) && valor >= 0)) {
+        throw new Error('As quantidades de estoque devem ser inteiros não negativos.');
+    }
+}
+
+/** Aplica os campos editados à versão atual do registro. */
+function atualizarFerramenta(original, alteracoes) {
+    return executarTransacao('ferramentas', 'readwrite', (tx, resultado, executar) => {
+        const store = tx.objectStore('ferramentas');
+        const request = store.get(original.id);
+        request.onsuccess = () => executar(() => {
+            const atual = request.result;
+            verificarIdentidadeFerramenta(atual, original);
+            if (Object.keys(alteracoes).some(campo => atual[campo] !== original[campo])) {
+                throw new Error('A ferramenta foi alterada em outra tela. Reabra o cadastro para editar os dados atuais.');
+            }
+            const registro = { ...atual, ...alteracoes };
+            validarSaldos(registro);
+            const gravacao = store.put(registro);
+            resultado(() => gravacao.result);
+        });
     });
 }
 
-/**
- * Remove uma ferramenta pelo ID.
- * @param {number} id
- */
-async function excluirFerramenta(id) {
-    const db = await abrirBanco();
-    return new Promise((resolve, reject) => {
-        const tx      = db.transaction('ferramentas', 'readwrite');
-        const request = tx.objectStore('ferramentas').delete(Number(id));
-        request.onsuccess = () => resolve();
-        request.onerror   = () => reject(request.error);
+function verificarIdentidadeFerramenta(atual, original) {
+    if (!atual || (original && atual.data_cadastro !== original.data_cadastro)) {
+        throw new Error('Ferramenta não encontrada no banco de dados.');
+    }
+}
+
+function excluirFerramenta(original, historicoConfirmado) {
+    return executarTransacao(['ferramentas', 'movimentos'], 'readwrite', (tx, resultado, executar) => {
+        const store = tx.objectStore('ferramentas');
+        const ferramenta = store.get(original.id);
+        const historico = tx.objectStore('movimentos').index('ferramenta_id').count(original.id);
+        historico.onsuccess = () => executar(() => {
+            verificarIdentidadeFerramenta(ferramenta.result, original);
+            if (historico.result && !historicoConfirmado) {
+                throw new Error('Foram registrados movimentos para esta ferramenta. Confirme a exclusão novamente.');
+            }
+            store.delete(original.id);
+        });
     });
 }
 
-// ============================================================
-// OPERAÇÕES DE MOVIMENTOS
-// ============================================================
-
-/**
- * Retorna todos os movimentos, ordenados do mais recente ao mais antigo.
- */
-async function listarMovimentos() {
-    const db = await abrirBanco();
-    return new Promise((resolve, reject) => {
-        const tx      = db.transaction('movimentos', 'readonly');
-        const request = tx.objectStore('movimentos').getAll();
+function listarMovimentos(limite) {
+    if (limite === undefined) {
+        return executarTransacao('movimentos', 'readonly', (tx, resultado) => {
+            const request = tx.objectStore('movimentos').getAll();
+            resultado(() => ordenarMovimentos(request.result));
+        });
+    }
+    return executarTransacao('movimentos', 'readonly', (tx, resultado) => {
+        const movimentos = [];
+        const request = tx.objectStore('movimentos').index('data_movimento').openCursor(null, 'prev');
         request.onsuccess = () => {
-            // Ordena por data decrescente (mais recente primeiro)
-            const sorted = request.result.sort(
-                (a, b) => new Date(b.data_movimento) - new Date(a.data_movimento)
-            );
-            resolve(sorted);
+            const cursor = request.result;
+            if (!cursor || movimentos.length >= limite) return;
+            movimentos.push(cursor.value);
+            if (movimentos.length < limite) cursor.continue();
         };
-        request.onerror = () => reject(request.error);
+        resultado(() => movimentos);
     });
 }
 
-/**
- * Registra um novo movimento (entrada ou saída) e atualiza o estoque.
- * Opera em uma única transação para garantir consistência dos dados.
- *
- * @param {Object} movimento - { ferramenta_id, tipo, quantidade, responsavel, maquina_destino, observacoes, previsao_retorno }
- * @returns {Promise<number>} ID do movimento gerado
- * @throws {Error} Se estoque insuficiente ou ferramenta não encontrada
- */
-async function adicionarMovimento(movimento) {
-    const db = await abrirBanco();
-    return new Promise((resolve, reject) => {
-        // Abre transação cobrindo os dois stores para operação atômica
-        const tx = db.transaction(['movimentos', 'ferramentas'], 'readwrite');
-        const ferramentasStore = tx.objectStore('ferramentas');
-        const movimentosStore  = tx.objectStore('movimentos');
-
-        // Busca a ferramenta para verificar e atualizar o estoque
-        const getReq = ferramentasStore.get(Number(movimento.ferramenta_id));
-
-        getReq.onsuccess = () => {
-            const ferramenta = getReq.result;
-
-            if (!ferramenta) {
-                tx.abort();
-                reject(new Error('Ferramenta não encontrada no banco de dados.'));
-                return;
-            }
-
-            // Valida e ajusta o estoque conforme o tipo de movimento
-            if (movimento.tipo === 'entrada') {
-                ferramenta.qtd_atual += Number(movimento.quantidade);
-            } else {
-                // Bloqueia saída se não há quantidade suficiente
-                if (ferramenta.qtd_atual < Number(movimento.quantidade)) {
-                    tx.abort();
-                    reject(new Error(`Estoque insuficiente! Disponível: ${ferramenta.qtd_atual} ${ferramenta.unidade}`));
-                    return;
-                }
-                ferramenta.qtd_atual -= Number(movimento.quantidade);
-            }
-
-            // Desnormaliza dados da ferramenta para preservar histórico imutável
-            movimento.ferramenta_nome   = ferramenta.nome;
-            movimento.ferramenta_codigo = ferramenta.codigo;
-            // Usa data fornecida pelo chamador (para dados de demo) ou a data atual
-            movimento.data_movimento    = movimento.data_movimento || new Date().toISOString();
-            movimento.quantidade        = Number(movimento.quantidade);
-
-            // Persiste a ferramenta com estoque atualizado
-            ferramentasStore.put(ferramenta);
-
-            // Persiste o registro do movimento
-            const addReq = movimentosStore.add(movimento);
-            addReq.onsuccess = () => resolve(addReq.result);
-        };
-
-        getReq.onerror = () => reject(getReq.error);
-        tx.onerror     = () => reject(tx.error);
+function ordenarMovimentos(movimentos) {
+    // Os timestamps gravados pelo painel são ISO em UTC.
+    return movimentos.sort((a, b) => {
+        if (a.data_movimento === b.data_movimento) return b.id - a.id;
+        return a.data_movimento > b.data_movimento ? -1 : 1;
     });
 }
 
-// ============================================================
-// VERIFICAÇÃO DE INTEGRIDADE REFERENCIAL
-// ============================================================
+function prepararMovimento(movimento) {
+    const quantidade = Number(movimento.quantidade);
+    const ferramenta_id = Number(movimento.ferramenta_id);
+    const data_movimento = movimento.data_movimento ?? new Date().toISOString();
+    if (!Number.isSafeInteger(ferramenta_id) || ferramenta_id < 1) throw new Error('Selecione uma ferramenta.');
+    if (!Number.isSafeInteger(quantidade) || quantidade < 1) throw new Error('Informe uma quantidade inteira positiva.');
+    if (!['entrada', 'saida'].includes(movimento.tipo)) throw new Error('Tipo de movimento inválido.');
+    if (typeof movimento.responsavel !== 'string' || !movimento.responsavel.trim()) {
+        throw new Error('Informe o nome do responsável.');
+    }
+    if (!dataHoraISO(data_movimento)) throw new Error('Data do movimento inválida.');
+    const previsao = movimento.previsao_retorno;
+    if (previsao !== undefined && previsao !== '' && !dataCalendarioISO(previsao)) {
+        throw new Error('Previsão de retorno inválida.');
+    }
+    return { ...movimento, ferramenta_id, quantidade, data_movimento };
+}
 
-/**
- * Conta quantos movimentos estão associados a uma ferramenta.
- * Usado para verificar se é seguro deletar a ferramenta.
- * @param {number} ferramenta_id
- * @returns {Promise<number>} Quantidade de movimentos associados
- */
-async function contarMovimentosPorFerramenta(ferramenta_id) {
-    const db = await abrirBanco();
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction('movimentos', 'readonly');
-        const store = tx.objectStore('movimentos');
-        const index = store.index('ferramenta_id');
-        const request = index.count(Number(ferramenta_id));
-        request.onsuccess = () => resolve(request.result);
-        request.onerror   = () => reject(request.error);
+function registrarMovimentoNosStores(ferramentas, movimentos, ferramenta, movimento) {
+    const saldo = ferramenta.qtd_atual;
+    const novoSaldo = saldo + (movimento.tipo === 'entrada' ? movimento.quantidade : -movimento.quantidade);
+    if (novoSaldo < 0) throw new Error(`Estoque insuficiente! Disponível: ${saldo} ${ferramenta.unidade}`);
+    validarSaldos({ ...ferramenta, qtd_atual: novoSaldo });
+    ferramentas.put({ ...ferramenta, qtd_atual: novoSaldo });
+    return movimentos.add({
+        ...movimento, ferramenta_nome: ferramenta.nome, ferramenta_codigo: ferramenta.codigo,
+    });
+}
+
+/** Registra o movimento e atualiza o estoque na mesma transação. */
+function adicionarMovimento(dados, { ferramentaOriginal, ultimoMovimentoId } = {}) {
+    const movimento = prepararMovimento(dados);
+    return executarTransacao(['movimentos', 'ferramentas'], 'readwrite', (tx, resultado, executar) => {
+        const ferramentas = tx.objectStore('ferramentas');
+        const movimentos = tx.objectStore('movimentos');
+        const ferramenta = ferramentas.get(movimento.ferramenta_id);
+        const gravar = () => {
+            verificarIdentidadeFerramenta(ferramenta.result, ferramentaOriginal);
+            const request = registrarMovimentoNosStores(ferramentas, movimentos, ferramenta.result, movimento);
+            resultado(() => request.result);
+        };
+        if (ultimoMovimentoId === undefined) {
+            ferramenta.onsuccess = () => executar(gravar);
+            return;
+        }
+        const ultimo = movimentos.index('ferramenta_id').openKeyCursor(movimento.ferramenta_id, 'prev');
+        ultimo.onsuccess = () => executar(() => {
+            if (ultimo.result?.primaryKey !== ultimoMovimentoId) {
+                throw new Error('Os movimentos desta ferramenta mudaram. Confira as saídas em aberto antes de devolver.');
+            }
+            gravar();
+        });
+    });
+}
+
+function contarMovimentosPorFerramenta(id) {
+    return executarTransacao('movimentos', 'readonly', (tx, resultado) => {
+        const request = tx.objectStore('movimentos').index('ferramenta_id').count(Number(id));
+        resultado(() => request.result);
+    });
+}
+
+function lerInventario() {
+    return executarTransacao(['ferramentas', 'movimentos'], 'readonly', (tx, resultado) => {
+        const ferramentas = tx.objectStore('ferramentas').getAll();
+        const movimentos = tx.objectStore('movimentos').getAll();
+        resultado(() => ({
+            ferramentas: ferramentas.result,
+            movimentos: ordenarMovimentos(movimentos.result),
+        }));
     });
 }
 
@@ -271,14 +309,105 @@ async function contarMovimentosPorFerramenta(ferramenta_id) {
  * @returns {Promise<Object>} { ferramentas, movimentos, exportado_em, versao }
  */
 async function exportarDados() {
-    const ferramentas = await listarFerramentas();
-    const movimentos  = await listarMovimentos();
     return {
-        versao:       '1.0',
+        versao: VERSAO_BACKUP,
         exportado_em: new Date().toISOString(),
-        ferramentas,
-        movimentos
+        ...await lerInventario(),
     };
+}
+
+function dataHoraISO(valor) {
+    return typeof valor === 'string' && Number.isFinite(Date.parse(valor))
+        && new Date(valor).toISOString() === valor;
+}
+
+function dataCalendarioISO(valor) {
+    return typeof valor === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(valor)
+        && !valor.startsWith('0000') && dataHoraISO(`${valor}T00:00:00.000Z`);
+}
+
+function validarCamposBackup(registro, caminho, campos) {
+    if (!registro || typeof registro !== 'object' || Array.isArray(registro)) {
+        throw new Error(`Backup inválido em ${caminho}. Era esperado um objeto.`);
+    }
+    for (const [campo, validar] of Object.entries(campos)) {
+        if (!validar(registro[campo])) {
+            throw new Error(`Backup inválido em ${caminho}.${campo}. Confira o valor desse campo.`);
+        }
+    }
+}
+
+function validarBackup(dados) {
+    const texto = valor => typeof valor === 'string' && valor.trim() !== '';
+    const textoOpcional = valor => valor === undefined || typeof valor === 'string';
+    const saldo = valor => Number.isSafeInteger(valor) && valor >= 0;
+    const inteiroPositivo = valor => Number.isSafeInteger(valor) && valor > 0;
+    const dataOpcional = valor => valor === undefined || valor === '' || dataCalendarioISO(valor);
+
+    validarCamposBackup(dados, 'backup', {
+        versao: valor => valor === VERSAO_BACKUP,
+        exportado_em: dataHoraISO,
+        ferramentas: Array.isArray,
+        movimentos: Array.isArray,
+    });
+
+    const camposFerramenta = {
+        id: inteiroPositivo,
+        codigo: texto,
+        nome: texto,
+        categoria: valor => typeof valor === 'string' && Object.prototype.hasOwnProperty.call(CATEGORIAS, valor),
+        tipo: valor => typeof valor === 'string' && Object.prototype.hasOwnProperty.call(TIPOS, valor),
+        unidade: valor => ['un', 'litro', 'kg', 'm'].includes(valor),
+        qtd_minima: saldo,
+        qtd_atual: saldo,
+        data_cadastro: dataHoraISO,
+        fornecedor: textoOpcional,
+        observacoes: textoOpcional,
+        custo_unitario: valor => valor === undefined || valor === null || (Number.isFinite(valor) && valor >= 0),
+    };
+    const camposMovimento = {
+        id: inteiroPositivo,
+        ferramenta_id: inteiroPositivo,
+        ferramenta_nome: texto,
+        ferramenta_codigo: texto,
+        tipo: valor => valor === 'entrada' || valor === 'saida',
+        quantidade: inteiroPositivo,
+        responsavel: texto,
+        data_movimento: dataHoraISO,
+        maquina_destino: textoOpcional,
+        observacoes: textoOpcional,
+        previsao_retorno: dataOpcional,
+    };
+
+    const idsFerramentas = new Set();
+    const codigos = new Set();
+    let maiorIdFerramenta = 0;
+    dados.ferramentas.forEach((ferramenta, i) => {
+        const caminho = `ferramentas[${i}]`;
+        validarCamposBackup(ferramenta, caminho, camposFerramenta);
+        if (idsFerramentas.has(ferramenta.id)) throw new Error(`Backup inválido em ${caminho}.id. ID repetido.`);
+        if (codigos.has(ferramenta.codigo)) throw new Error(`Backup inválido em ${caminho}.codigo. Código repetido.`);
+        idsFerramentas.add(ferramenta.id);
+        codigos.add(ferramenta.codigo);
+        maiorIdFerramenta = Math.max(maiorIdFerramenta, ferramenta.id);
+    });
+
+    const idsMovimentos = new Set();
+    let maiorIdHistorico = 0;
+    let movimentosSemFerramenta = 0;
+    dados.movimentos.forEach((movimento, i) => {
+        const caminho = `movimentos[${i}]`;
+        validarCamposBackup(movimento, caminho, camposMovimento);
+        if (idsMovimentos.has(movimento.id)) throw new Error(`Backup inválido em ${caminho}.id. ID repetido.`);
+        idsMovimentos.add(movimento.id);
+        if (!idsFerramentas.has(movimento.ferramenta_id)) {
+            movimentosSemFerramenta++;
+            maiorIdHistorico = Math.max(maiorIdHistorico, movimento.ferramenta_id);
+        }
+    });
+
+    const idParaReservar = maiorIdHistorico > maiorIdFerramenta ? maiorIdHistorico : 0;
+    return { idParaReservar, movimentosSemFerramenta };
 }
 
 /**
@@ -287,32 +416,74 @@ async function exportarDados() {
  * @param {Object} dados - Objeto gerado por exportarDados()
  */
 async function importarDados(dados) {
+    const { idParaReservar, movimentosSemFerramenta } = validarBackup(dados);
     const db = await abrirBanco();
     return new Promise((resolve, reject) => {
-        const tx = db.transaction(['ferramentas', 'movimentos'], 'readwrite');
+        const tx = db.transaction(['ferramentas', 'movimentos', 'bi_cache', 'configuracoes'], 'readwrite');
+        const ferramentas = tx.objectStore('ferramentas');
+        const movimentos = tx.objectStore('movimentos');
+        let falha;
+        tx.oncomplete = () => resolve({ movimentosSemFerramenta });
+        tx.onabort = () => reject(falha || tx.error || new Error('Restauração interrompida.'));
 
-        // Limpa os stores antes de importar
-        tx.objectStore('ferramentas').clear();
-        tx.objectStore('movimentos').clear();
-
-        // Importa cada ferramenta preservando os IDs originais
-        (dados.ferramentas || []).forEach(f => tx.objectStore('ferramentas').put(f));
-
-        // Importa cada movimento preservando os IDs originais
-        (dados.movimentos || []).forEach(m => tx.objectStore('movimentos').put(m));
-
-        tx.oncomplete = () => resolve();
-        tx.onerror    = () => reject(tx.error);
+        try {
+            ferramentas.clear();
+            movimentos.clear();
+            dados.ferramentas.forEach(ferramenta => ferramentas.add(ferramenta));
+            dados.movimentos.forEach(movimento => movimentos.add(movimento));
+            if (idParaReservar) {
+                // Avança o próximo ID sem recriar a ferramenta excluída.
+                ferramentas.add({ id: idParaReservar });
+                ferramentas.delete(idParaReservar);
+            }
+            tx.objectStore('bi_cache').clear();
+            tx.objectStore('configuracoes').put(true, 'backupRestaurado');
+        } catch (err) {
+            falha = err;
+            tx.abort();
+        }
     });
 }
 
-/**
- * Verifica se o banco está vazio (primeiro uso da aplicação).
- * @returns {Promise<boolean>} true se não há ferramentas cadastradas
- */
-async function verificarPrimeiroUso() {
-    const ferramentas = await listarFerramentas();
-    return ferramentas.length === 0;
+/** Semeia somente um inventário novo, em uma transação compartilhada entre abas. */
+function inicializarInventario(demoFerramentas, demoMovimentos) {
+    return executarTransacao(['ferramentas', 'movimentos', 'configuracoes'], 'readwrite', (tx, resultado, executar) => {
+        const ferramentas = tx.objectStore('ferramentas');
+        const movimentos = tx.objectStore('movimentos');
+        const configuracoes = tx.objectStore('configuracoes');
+        const totalFerramentas = ferramentas.count();
+        const totalMovimentos = movimentos.count();
+        const restaurado = configuracoes.get('backupRestaurado');
+        const inicializado = configuracoes.get('inventarioInicializado');
+        inicializado.onsuccess = () => executar(() => {
+            const semear = !inicializado.result && !restaurado.result && !totalFerramentas.result && !totalMovimentos.result;
+            resultado(() => semear);
+            if (inicializado.result) return;
+
+            configuracoes.put(true, 'inventarioInicializado');
+            if (!semear) return;
+
+            const cadastros = new Map();
+            const data_cadastro = new Date().toISOString();
+            for (const ferramenta of demoFerramentas) {
+                validarSaldos(ferramenta);
+                const registro = { ...ferramenta, data_cadastro };
+                cadastros.set(ferramenta.codigo, { registro, request: ferramentas.add(registro) });
+            }
+
+            // Esta contagem é executada depois de todos os cadastros da demonstração.
+            const cadastrosConcluidos = ferramentas.count();
+            cadastrosConcluidos.onsuccess = () => executar(() => {
+                for (const { ferramenta_cod, ...dados } of demoMovimentos) {
+                    const { registro, request } = cadastros.get(ferramenta_cod);
+                    const movimento = prepararMovimento({ ...dados, ferramenta_id: request.result });
+                    movimentos.add({
+                        ...movimento, ferramenta_nome: registro.nome, ferramenta_codigo: registro.codigo,
+                    });
+                }
+            });
+        });
+    });
 }
 
 // Exporta as funções para uso nos módulos da aplicação
@@ -326,6 +497,8 @@ window.DB = {
     adicionarMovimento,
     contarMovimentosPorFerramenta,
     exportarDados,
+    validarBackup,
     importarDados,
-    verificarPrimeiroUso
+    lerInventario,
+    inicializarInventario
 };

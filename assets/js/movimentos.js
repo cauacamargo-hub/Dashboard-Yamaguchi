@@ -6,31 +6,34 @@
  *  - Formulário rápido para registrar entrada ou saída de ferramentas
  *  - Autocomplete de ferramentas baseado no cache
  *  - Validação de quantidade disponível em tempo real
- *  - Exibe os 10 últimos movimentos na mesma tela
+ *  - Exibe os 15 últimos movimentos na mesma tela
  */
 
 window.Movimentos = {
 
     /** Carrega e renderiza a página de movimentos */
     async carregar() {
+        const vigente = iniciarCarregamento('movimentos');
         try {
             const [ferramentas, movimentos] = await Promise.all([
                 DB.listarFerramentas(),
-                DB.listarMovimentos()
+                DB.listarMovimentos(15)
             ]);
-            App.ferramentasCache = ferramentas;
-
+            if (!vigente()) return;
             this.popularSelectFerramentas(ferramentas);
-            this.renderizarUltimos(movimentos.slice(0, 15));
+            this.atualizarTipo();
+            this.renderizarUltimos(movimentos);
             this.registrarEventos();
         } catch (err) {
-            mostrarErroGranular(err, 'movimentos-carregar');
+            if (vigente()) mostrarErroGranular(err, 'movimentos-carregar');
         }
     },
 
     /** Preenche o <select> de ferramentas com as opções disponíveis */
     popularSelectFerramentas(ferramentas) {
         const sel = document.getElementById('mov-ferramenta');
+        const selecionada = sel.selectedOptions[0];
+        const opcoes = document.createDocumentFragment();
         sel.innerHTML = '<option value="">Selecione a ferramenta...</option>';
         ferramentas.forEach(f => {
             const opt = document.createElement('option');
@@ -38,8 +41,14 @@ window.Movimentos = {
             opt.textContent = `[${f.codigo}] ${f.nome}`;
             opt.dataset.qtd = f.qtd_atual;
             opt.dataset.unidade = f.unidade;
-            sel.appendChild(opt);
+            opt.dataset.minima = f.qtd_minima;
+            opt.dataset.cadastro = f.data_cadastro;
+            if (selecionada?.value === opt.value && selecionada.dataset.cadastro === opt.dataset.cadastro) {
+                opt.selected = true;
+            }
+            opcoes.appendChild(opt);
         });
+        sel.appendChild(opcoes);
     },
 
     /** Registra os event listeners do formulário (com AbortController para limpeza automática) */
@@ -88,11 +97,12 @@ window.Movimentos = {
 
         const qtd     = Number(opt.dataset.qtd);
         const unidade = opt.dataset.unidade;
-        const cor     = qtd === 0 ? 'var(--danger)' : qtd <= 3 ? 'var(--warning)' : 'var(--success)';
+        const cor     = qtd === 0 ? 'var(--danger)' : qtd <= Number(opt.dataset.minima) ? 'var(--warning)' : 'var(--success)';
 
-        info.innerHTML = tipo === 'saida'
-            ? `Disponível: <strong style="color:${cor}">${qtd} ${unidade}</strong>`
-            : `Estoque atual: <strong style="color:var(--primary)">${qtd} ${unidade}</strong>`;
+        const valor = document.createElement('strong');
+        valor.style.color = tipo === 'saida' ? cor : 'var(--primary)';
+        valor.textContent = `${qtd} ${unidade}`;
+        info.replaceChildren(tipo === 'saida' ? 'Disponível: ' : 'Estoque atual: ', valor);
     },
 
     /** Atualiza o formulário de acordo com o tipo selecionado */
@@ -101,10 +111,14 @@ window.Movimentos = {
         const grpMaquina  = document.getElementById('grp-maquina');
         const grpRetorno  = document.getElementById('grp-retorno');
         const btnRegistrar = document.getElementById('btn-registrar-mov');
+        const saida = tipo === 'saida';
+        grpMaquina.hidden = !saida;
+        grpRetorno.hidden = !saida;
+        const ocupado = btnRegistrar.disabled;
+        grpMaquina.querySelector('input').disabled = ocupado || !saida;
+        grpRetorno.querySelector('input').disabled = ocupado || !saida;
 
-        if (tipo === 'saida') {
-            grpMaquina.style.display  = '';
-            grpRetorno.style.display  = '';
+        if (saida) {
             btnRegistrar.className = 'btn btn-danger w-full';
             btnRegistrar.innerHTML = `
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
@@ -112,8 +126,6 @@ window.Movimentos = {
                 </svg>
                 Registrar Saída`;
         } else {
-            grpMaquina.style.display  = 'none';
-            grpRetorno.style.display  = 'none';
             btnRegistrar.className = 'btn btn-success w-full';
             btnRegistrar.innerHTML = `
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
@@ -127,12 +139,15 @@ window.Movimentos = {
 
     /** Valida e registra o movimento no banco */
     async registrar() {
+        const btnReg = document.getElementById('btn-registrar-mov');
+        if (btnReg.disabled) return;
+        const ferramenta = document.getElementById('mov-ferramenta').selectedOptions[0];
         const tipo        = document.querySelector('input[name="mov-tipo"]:checked')?.value;
-        const ferrId      = document.getElementById('mov-ferramenta').value;
+        const ferrId      = ferramenta?.value;
         const quantidade  = Number(document.getElementById('mov-quantidade').value);
         const responsavel = document.getElementById('mov-responsavel').value.trim();
-        const maquina     = document.getElementById('mov-maquina').value.trim();
-        const retorno     = document.getElementById('mov-retorno').value;
+        const maquina     = tipo === 'saida' ? document.getElementById('mov-maquina').value.trim() : '';
+        const retorno     = tipo === 'saida' ? document.getElementById('mov-retorno').value : '';
         const obs         = document.getElementById('mov-obs').value.trim();
 
         // Validações rigorosas para evitar corrupção de dados
@@ -161,8 +176,10 @@ window.Movimentos = {
             return;
         }
 
-        const btnReg = document.getElementById('btn-registrar-mov');
-        btnReg.disabled = true;
+        const form = document.getElementById('form-movimento');
+        const focoNoFormulario = form.contains(document.activeElement);
+        const controles = [...form.elements].filter(el => !el.disabled);
+        controles.forEach(el => { el.disabled = true; });
 
         try {
             await DB.adicionarMovimento({
@@ -173,7 +190,7 @@ window.Movimentos = {
                 maquina_destino:  maquina,
                 previsao_retorno: retorno,
                 observacoes:      obs,
-            });
+            }, { ferramentaOriginal: { data_cadastro: ferramenta.dataset.cadastro } });
 
             const tipoLabel = tipo === 'entrada' ? 'Entrada' : 'Saída';
             mostrarToast(`${tipoLabel} registrada com sucesso!`, tipo === 'entrada' ? 'success' : 'info');
@@ -182,13 +199,18 @@ window.Movimentos = {
             document.getElementById('form-movimento').reset();
             // Sincroniza a UI do botão e dos campos após o reset automático
             this.atualizarTipo();
-            await this.carregar();
+            await inventarioAlterado();
 
         } catch (err) {
             mostrarErroGranular(err, 'movimento-registrar');
+            if (App.paginaAtual === 'movimentos') await this.carregar();
+        } finally {
+            controles.forEach(el => { el.disabled = false; });
+            this.atualizarTipo();
+            if (focoNoFormulario && App.paginaAtual === 'movimentos' && document.activeElement === document.body) {
+                document.getElementById('mov-ferramenta').focus();
+            }
         }
-
-        btnReg.disabled = false;
     },
 
     /** Renderiza a tabela dos últimos movimentos */
@@ -200,23 +222,28 @@ window.Movimentos = {
             return;
         }
 
-        tbody.innerHTML = movimentos.map(m => `
-            <tr>
-                <td style="white-space:nowrap;">${formatarData(m.data_movimento)}</td>
+        const linhas = movimentos.map(m => {
+            const linha = document.createElement('tr');
+            linha.innerHTML = `
+                <td style="white-space:nowrap;"></td>
                 <td>
-                    <div style="font-weight:600;">${m.ferramenta_nome || '—'}</div>
-                    <div style="font-size:11px;color:var(--text-muted);">${m.ferramenta_codigo || ''}</div>
+                    <div style="font-weight:600;"></div>
+                    <div style="font-size:11px;color:var(--text-muted);"></div>
                 </td>
-                <td>
-                    <span class="badge badge-${m.tipo}">
-                        <span class="badge-dot"></span>
-                        ${m.tipo === 'entrada' ? 'Entrada' : 'Saída'}
-                    </span>
-                </td>
-                <td style="font-weight:700;">${m.quantidade}</td>
-                <td>${m.responsavel || '—'}</td>
-                <td>${m.maquina_destino || '—'}</td>
-            </tr>
-        `).join('');
+                <td><span class="badge"><span class="badge-dot"></span></span></td>
+                <td style="font-weight:700;"></td>
+                <td></td>
+                <td></td>`;
+            const [data, ferramenta, tipo, quantidade, responsavel, maquina] = linha.cells;
+            data.textContent = formatarData(m.data_movimento);
+            ferramenta.firstElementChild.textContent = m.ferramenta_nome || '—';
+            ferramenta.lastElementChild.textContent = m.ferramenta_codigo || '';
+            preencherBadgeMovimento(tipo.firstElementChild, m.tipo);
+            quantidade.textContent = m.quantidade;
+            responsavel.textContent = m.responsavel || '—';
+            maquina.textContent = m.maquina_destino || '—';
+            return linha;
+        });
+        tbody.replaceChildren(...linhas);
     }
 };

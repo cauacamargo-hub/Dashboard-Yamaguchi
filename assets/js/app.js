@@ -48,9 +48,9 @@ const DEMO_MOVIMENTOS_OFFSET = [
 // ============================================================
 window.App = {
     paginaAtual: 'dashboard',
-    ferramentasCache: [],    // Cache local para evitar queries repetidas
     alertasBadge: 0,
-    pageControllers: {},     // Armazena AbortControllers por página
+    pageControllers: {},
+    carregamento: 0,     // Armazena AbortControllers por página
 };
 
 // ============================================================
@@ -110,10 +110,12 @@ function navegarPara(pagina) {
     App.paginaAtual = pagina;
 
     // Remove classe ativa de todos os itens de navegação
-    document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
-    // Ativa o item correto
-    const navEl = document.querySelector(`[data-page="${pagina}"]`);
-    if (navEl) navEl.classList.add('active');
+    document.querySelectorAll('.nav-item').forEach(el => {
+        const ativo = el.dataset.page === pagina;
+        el.classList.toggle('active', ativo);
+        if (ativo) el.setAttribute('aria-current', 'page');
+        else el.removeAttribute('aria-current');
+    });
 
     // Esconde todas as páginas e mostra a selecionada
     document.querySelectorAll('.page').forEach(el => el.classList.remove('active'));
@@ -133,7 +135,15 @@ function navegarPara(pagina) {
     document.getElementById('topbar-title').textContent    = t.titulo || '';
     document.getElementById('topbar-subtitle').textContent = t.sub || '';
 
-    // Carrega o módulo correspondente
+    return recarregarPagina();
+}
+
+function iniciarCarregamento(pagina) {
+    const carregamento = ++App.carregamento;
+    return () => App.paginaAtual === pagina && App.carregamento === carregamento;
+}
+
+function recarregarPagina() {
     const loaders = {
         dashboard:   () => Dashboard.carregar(),
         ferramentas: () => Ferramentas.carregar(),
@@ -142,7 +152,36 @@ function navegarPara(pagina) {
         bi:          () => DashboardBI.carregar(),
         relatorios:  () => Relatorios.carregar(),
     };
-    if (loaders[pagina]) loaders[pagina]();
+    return loaders[App.paginaAtual]?.();
+}
+
+let canalInventario;
+try {
+    canalInventario = new BroadcastChannel('yamaguchi-inventario');
+    canalInventario.onmessage = () => atualizarInventarioVisivel();
+} catch {
+    // O IndexedDB também funciona em navegadores sem BroadcastChannel.
+}
+
+let versaoIndicadores = 0;
+
+async function atualizarInventarioVisivel() {
+    const versao = ++versaoIndicadores;
+    await recarregarPagina();
+    if (App.paginaAtual === 'dashboard') return;
+    try {
+        const { ferramentas, movimentos } = await DB.lerInventario();
+        if (versao !== versaoIndicadores) return;
+        atualizarBadgeSidebar(ferramentas);
+        EmUso.atualizarBadge(EmUso.calcularEmCampo(movimentos).length);
+    } catch (err) {
+        mostrarErroGranular(err, 'indicadores-estoque');
+    }
+}
+
+function inventarioAlterado() {
+    canalInventario?.postMessage('alterado');
+    return atualizarInventarioVisivel();
 }
 
 // ============================================================
@@ -156,7 +195,28 @@ function navegarPara(pagina) {
  * @param {number} duracao - Duração em ms (padrão: 3500)
  */
 function mostrarToast(mensagem, tipo = 'success', duracao = 3500) {
-    const container = document.getElementById('toast-container');
+    const dialogo = [...document.querySelectorAll('dialog[open]')].at(-1);
+    const avisos = dialogo || document.getElementById('avisos-painel');
+    const anuncio = avisos.querySelector(tipo === 'error' || tipo === 'warning'
+        ? '[data-toast-erro]'
+        : '[data-toast-status]');
+    if (anuncio.textContent === mensagem) {
+        anuncio.textContent = '';
+        requestAnimationFrame(() => { anuncio.textContent = mensagem; });
+    } else {
+        anuncio.textContent = mensagem;
+    }
+
+    let container = document.getElementById('toast-container');
+    if (dialogo) {
+        container = dialogo.querySelector('.toast-container');
+        if (!container) {
+            container = document.createElement('div');
+            container.className = 'toast-container';
+            container.setAttribute('aria-hidden', 'true');
+            dialogo.appendChild(container);
+        }
+    }
 
     const icones = {
         success: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6L9 17l-5-5"/></svg>`,
@@ -167,7 +227,8 @@ function mostrarToast(mensagem, tipo = 'success', duracao = 3500) {
 
     const toast = document.createElement('div');
     toast.className = `toast ${tipo}`;
-    toast.innerHTML = `<span class="toast-icon">${icones[tipo] || icones.info}</span><span>${mensagem}</span>`;
+    toast.innerHTML = `<span class="toast-icon">${icones[tipo] || icones.info}</span><span></span>`;
+    toast.lastElementChild.textContent = mensagem;
     container.appendChild(toast);
 
     // Remove o toast após a duração especificada
@@ -175,6 +236,69 @@ function mostrarToast(mensagem, tipo = 'success', duracao = 3500) {
         toast.classList.add('toast-out');
         setTimeout(() => toast.remove(), 320);
     }, duracao);
+}
+
+/** Atualiza os controles sem tirar o foco de quem navega entre páginas. */
+function renderizarPaginacao(elemento, { pagina, porPagina, total, irPara, mostrarPaginaUnica = true }) {
+    const ultima = Math.ceil(total / porPagina);
+    const foco = elemento.contains(document.activeElement) ? document.activeElement : null;
+    if (!ultima || (ultima === 1 && !mostrarPaginaUnica)) {
+        elemento.hidden = true;
+        elemento.replaceChildren();
+        return;
+    }
+
+    const intervalo = document.createElement('span');
+    intervalo.textContent = `Exibindo ${(pagina - 1) * porPagina + 1}–${Math.min(pagina * porPagina, total)} de ${total}`;
+    const controles = document.createElement('div');
+    controles.className = 'pagination-btns';
+    const adicionarBotao = (destino, texto, acao = 'pagina') => {
+        const botao = document.createElement('button');
+        botao.type = 'button';
+        botao.className = 'page-btn';
+        botao.dataset.acao = acao;
+        if (acao === 'pagina') {
+            botao.dataset.pagina = destino;
+            botao.setAttribute('aria-label', `Página ${destino}`);
+            if (destino === pagina) {
+                botao.classList.add('active');
+                botao.setAttribute('aria-current', 'page');
+            }
+        }
+        botao.textContent = texto;
+        botao.disabled = destino < 1 || destino > ultima;
+        botao.addEventListener('click', () => irPara(destino));
+        controles.appendChild(botao);
+    };
+
+    adicionarBotao(pagina - 1, '‹ Anterior', 'anterior');
+    const numeros = new Set([1]);
+    for (let numero = Math.max(1, pagina - 2); numero <= Math.min(ultima, pagina + 2); numero++) {
+        numeros.add(numero);
+    }
+    numeros.add(ultima);
+    let anterior = 0;
+    for (const numero of numeros) {
+        if (numero - anterior > 1) {
+            const separador = document.createElement('span');
+            separador.textContent = '…';
+            separador.setAttribute('aria-hidden', 'true');
+            controles.appendChild(separador);
+        }
+        adicionarBotao(numero, numero);
+        anterior = numero;
+    }
+    adicionarBotao(pagina + 1, 'Próximo ›', 'proximo');
+    elemento.hidden = false;
+    elemento.replaceChildren(intervalo, controles);
+
+    if (foco) {
+        const acao = foco.dataset.acao;
+        const equivalente = [...controles.querySelectorAll('button:enabled')].find(botao =>
+            botao.dataset.acao === acao && botao.dataset.pagina === foco.dataset.pagina
+        );
+        (equivalente || controles.querySelector('[aria-current]')).focus();
+    }
 }
 
 // ============================================================
@@ -190,71 +314,75 @@ function mostrarToast(mensagem, tipo = 'success', duracao = 3500) {
  * @returns {Promise<string|null>} Texto digitado ou null se cancelou
  */
 function solicitarTexto(titulo, instrucao = '', placeholder = '') {
-    return new Promise((resolve) => {
-        const overlay    = document.getElementById('modal-input-texto');
-        const titleEl   = document.getElementById('modal-input-title');
-        const labelEl   = document.getElementById('modal-input-label');
-        const fieldEl   = document.getElementById('modal-input-field');
-        const btnOk     = document.getElementById('modal-input-ok');
-        const btnCancel = document.getElementById('modal-input-cancel');
-
-        titleEl.textContent       = titulo;
-        labelEl.textContent       = instrucao;
-        fieldEl.value             = '';
-        fieldEl.placeholder       = placeholder;
-        overlay.classList.add('open');
-
-        // Foca no campo após animação de abertura
-        setTimeout(() => fieldEl.focus(), 80);
-
-        const cleanup = () => {
-            overlay.classList.remove('open');
-            btnOk.removeEventListener('click', onOk);
-            btnCancel.removeEventListener('click', onCancel);
-            fieldEl.removeEventListener('keydown', onKeydown);
-        };
-        const onOk = () => { cleanup(); resolve(fieldEl.value.trim() || null); };
-        const onCancel = () => { cleanup(); resolve(null); };
-        // Enter confirma, Esc cancela
-        const onKeydown = (e) => {
-            if (e.key === 'Enter')  { e.preventDefault(); onOk(); }
-            if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
-        };
-
-        btnOk.addEventListener('click', onOk);
-        btnCancel.addEventListener('click', onCancel);
-        fieldEl.addEventListener('keydown', onKeydown);
+    const overlay = document.getElementById('modal-input-texto');
+    const field = document.getElementById('modal-input-field');
+    document.getElementById('modal-input-title').textContent = titulo;
+    document.getElementById('modal-input-label').textContent = instrucao;
+    field.value = '';
+    field.placeholder = placeholder;
+    return abrirDialogo(overlay, {
+        confirmar: document.getElementById('modal-input-ok'),
+        cancelar: document.getElementById('modal-input-cancel'),
+        campo: field,
     });
 }
 
-/**
- * Exibe um modal de confirmação e retorna a resposta do usuário.
- * @param {string} titulo
- * @param {string} mensagem
- * @param {string} txtConfirmar - Label do botão de confirmação
- * @returns {Promise<boolean>}
- */
-function confirmar(titulo, mensagem, txtConfirmar = 'Confirmar') {
-    return new Promise((resolve) => {
-        document.getElementById('confirm-title').textContent   = titulo;
-        document.getElementById('confirm-msg').textContent     = mensagem;
-        document.getElementById('confirm-btn').textContent     = txtConfirmar;
+/** Retorna true ao confirmar, ou false ao cancelar. */
+function confirmar(titulo, mensagem, txtConfirmar = 'Confirmar', baixarBackup) {
+    const overlay = document.getElementById('modal-confirm');
+    if (overlay.open) return Promise.resolve(false);
+    const botao = document.getElementById('confirm-btn');
+    const backup = document.getElementById('confirm-backup');
+    document.getElementById('confirm-title').textContent = titulo;
+    document.getElementById('confirm-msg').textContent = mensagem;
+    botao.textContent = txtConfirmar;
+    backup.hidden = !baixarBackup;
+    backup.onclick = baixarBackup || null;
+    return abrirDialogo(overlay, {
+        confirmar: botao, cancelar: document.getElementById('confirm-cancel'),
+    }).finally(() => { backup.onclick = null; });
+}
 
-        const overlay = document.getElementById('modal-confirm');
-        overlay.classList.add('open');
-
-        // Handlers de resposta
-        const onOk = () => { cleanup(); resolve(true); };
-        const onCancel = () => { cleanup(); resolve(false); };
-
-        function cleanup() {
-            overlay.classList.remove('open');
-            document.getElementById('confirm-btn').removeEventListener('click', onOk);
-            document.getElementById('confirm-cancel').removeEventListener('click', onCancel);
-        }
-
-        document.getElementById('confirm-btn').addEventListener('click', onOk);
-        document.getElementById('confirm-cancel').addEventListener('click', onCancel);
+function abrirDialogo(dialogo, { confirmar, cancelar, campo }) {
+    if (dialogo.open) return Promise.resolve(false);
+    dialogo.showModal();
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    return new Promise(resolve => {
+        let resposta = campo ? null : false;
+        const concluir = () => {
+            if (campo && !campo.value.trim()) {
+                campo.setCustomValidity('Informe o nome do responsável.');
+                campo.reportValidity();
+                return;
+            }
+            resposta = campo ? campo.value.trim() : true;
+            dialogo.close();
+        };
+        confirmar.addEventListener('click', concluir, options);
+        cancelar.addEventListener('click', () => dialogo.close(), options);
+        dialogo.addEventListener('click', e => {
+            if (e.target === dialogo) dialogo.close();
+        }, options);
+        dialogo.addEventListener('keydown', e => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                dialogo.close();
+            }
+        }, options);
+        campo?.addEventListener('input', () => campo.setCustomValidity(''), options);
+        campo?.addEventListener('keydown', e => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                concluir();
+            }
+        }, options);
+        dialogo.addEventListener('close', () => {
+            listeners.abort();
+            campo?.setCustomValidity('');
+            resolve(resposta);
+        }, { once: true });
     });
 }
 
@@ -284,7 +412,7 @@ function tratarErroGranular(erro, contexto = 'operação') {
             tipo: 'warning',
             detalhes: 'Validação de quantidade'
         };
-    } else if (msg.includes('unique') || msg.includes('código')) {
+    } else if (erro?.name === 'ConstraintError') {
         categorizado = {
             mensagem: 'Código já existe! Use um identificador único.',
             tipo: 'warning',
@@ -302,18 +430,20 @@ function tratarErroGranular(erro, contexto = 'operação') {
             tipo: 'warning',
             detalhes: 'Problema de rede'
         };
-    } else if (msg.includes('quota exceeded')) {
+    } else if (erro?.name === 'QuotaExceededError') {
         categorizado = {
             mensagem: 'Espaço de armazenamento cheio. Limpe dados antigos.',
             tipo: 'error',
             detalhes: 'IndexedDB cheio'
         };
-    } else if (msg.includes('permission') || msg.includes('denied')) {
+    } else if (erro?.name === 'SecurityError' || erro?.name === 'NotAllowedError') {
         categorizado = {
             mensagem: 'Permissão negada. Verifique as configurações.',
             tipo: 'error',
             detalhes: 'Problema de acesso'
         };
+    } else if (erro?.name === 'Error' && erro.message) {
+        categorizado.mensagem = erro.message;
     }
 
     // Loga erro com contexto para debugging
@@ -354,13 +484,19 @@ function aplicarTema(tema) {
         moonIcon.style.display = tema === 'dark' ? 'none' : 'block';
         sunIcon.style.display  = tema === 'dark' ? 'block' : 'none';
     }
-    localStorage.setItem('yamaguchi-tema', tema);
+    document.getElementById('btn-theme-toggle')?.setAttribute('aria-pressed', String(tema === 'dark'));
+    try {
+        localStorage.setItem('yamaguchi-tema', tema);
+    } catch {
+        // A preferência ainda é aplicada nesta aba.
+    }
 }
 
 /** Alterna entre modo claro e escuro */
 function toggleTema() {
     const atual = document.documentElement.getAttribute('data-theme') || 'light';
     aplicarTema(atual === 'dark' ? 'light' : 'dark');
+    if (['dashboard', 'bi'].includes(App.paginaAtual)) recarregarPagina();
 }
 
 // ============================================================
@@ -378,7 +514,34 @@ function formatarData(iso) {
 /** Formata apenas a data (sem hora) */
 function formatarDataCurta(iso) {
     if (!iso) return '—';
-    return new Date(iso).toLocaleDateString('pt-BR');
+    return new Date(dataCalendarioISO(iso) ? `${iso}T00:00:00` : iso).toLocaleDateString('pt-BR');
+}
+
+/** Data local para comparar com campos de calendário (YYYY-MM-DD). */
+function dataLocalISO(date = new Date()) {
+    const ano = String(date.getFullYear()).padStart(4, '0');
+    const mes = String(date.getMonth() + 1).padStart(2, '0');
+    const dia = String(date.getDate()).padStart(2, '0');
+    return `${ano}-${mes}-${dia}`;
+}
+
+function celulaCSV(valor) {
+    let texto = String(valor ?? '');
+    if (typeof valor === 'string' && /^(?:[\t\r\n]|[\s\u200B]*[=+@\-＝＋＠－])/.test(texto)) {
+        texto = "'" + texto;
+    }
+    return `"${texto.replace(/"/g, '""')}"`;
+}
+
+function baixarArquivo(blob, nome) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = nome;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
 /** Mapa de categorias para exibição amigável */
@@ -409,6 +572,12 @@ function badgeEstoque(f) {
     return `<span class="badge badge-ok"><span class="badge-dot"></span>Normal</span>`;
 }
 
+function preencherBadgeMovimento(badge, tipo) {
+    const entrada = tipo === 'entrada';
+    badge.classList.add(entrada ? 'badge-entrada' : 'badge-saida');
+    badge.append(entrada ? 'Entrada' : 'Saída');
+}
+
 /** Atualiza o badge de alerta na sidebar */
 function atualizarBadgeSidebar(ferramentas) {
     const criticos = ferramentas.filter(f => f.qtd_atual <= f.qtd_minima).length;
@@ -419,6 +588,9 @@ function atualizarBadgeSidebar(ferramentas) {
     } else {
         badge.classList.remove('show');
     }
+    badge.closest('button').setAttribute('aria-label', criticos
+        ? `Visão Geral, ${criticos} ${criticos === 1 ? 'alerta de estoque' : 'alertas de estoque'}`
+        : 'Visão Geral');
     App.alertasBadge = criticos;
 }
 
@@ -427,38 +599,22 @@ function atualizarBadgeSidebar(ferramentas) {
 // ============================================================
 
 /** Popula o banco com dados fictícios para demonstração */
-async function carregarDadosDemo() {
-    // Insere ferramentas e guarda mapa código → id gerado
-    const mapaIds = {};
-    for (const f of DEMO_FERRAMENTAS) {
-        const id = await DB.adicionarFerramenta({ ...f });
-        mapaIds[f.codigo] = id;
-    }
-
-    // Insere movimentos com datas reais no passado (offset em dias)
-    for (const m of DEMO_MOVIMENTOS_OFFSET) {
-        // Calcula a data do movimento com o offset correto
-        const dataMovimento = new Date();
-        dataMovimento.setDate(dataMovimento.getDate() + m.dias);
-        // Hora aleatória para variar entre movimentos do mesmo dia
-        dataMovimento.setHours(6 + Math.floor(Math.random() * 10), Math.floor(Math.random() * 60));
-
-        // Calcula a previsão de retorno como 5 dias após a saída
-        const retorno = new Date(dataMovimento);
+function inicializarDados() {
+    const agora = new Date();
+    const movimentos = DEMO_MOVIMENTOS_OFFSET.map(({ dias, ...movimento }) => {
+        const data = new Date(agora);
+        data.setDate(data.getDate() + dias);
+        data.setHours(6 + Math.floor(Math.random() * 10), Math.floor(Math.random() * 60), 0, 0);
+        if (data > agora) data.setTime(agora.getTime());
+        const retorno = new Date(data);
         retorno.setDate(retorno.getDate() + 5);
-
-        await DB.adicionarMovimento({
-            ferramenta_id:    mapaIds[m.ferramenta_cod],
-            tipo:             m.tipo,
-            quantidade:       m.quantidade,
-            responsavel:      m.responsavel,
-            maquina_destino:  m.maquina_destino,
-            observacoes:      m.observacoes,
-            previsao_retorno: m.tipo === 'saida' ? retorno.toISOString().split('T')[0] : '',
-            // Passa a data de demo diretamente para db.js respeitar
-            data_movimento:   dataMovimento.toISOString(),
-        });
-    }
+        return {
+            ...movimento,
+            data_movimento: data.toISOString(),
+            previsao_retorno: movimento.tipo === 'saida' ? dataLocalISO(retorno) : '',
+        };
+    });
+    return DB.inicializarInventario(DEMO_FERRAMENTAS, movimentos);
 }
 
 /** Atualiza a data exibida no topbar */
@@ -475,15 +631,12 @@ async function inicializar() {
     // Atualiza a data no topbar
     atualizarDataTopbar();
 
-    // Verifica se é o primeiro uso e popula dados de demonstração
-    const primeiroUso = await DB.verificarPrimeiroUso();
-    if (primeiroUso) {
-        await carregarDadosDemo();
-        mostrarToast('Dados de demonstração carregados com sucesso!', 'info', 4000);
+    let temaSalvo;
+    try {
+        temaSalvo = localStorage.getItem('yamaguchi-tema');
+    } catch {
+        // A preferência do sistema funciona sem armazenamento local.
     }
-
-    // Aplica tema salvo (ou respeita preferência do sistema)
-    const temaSalvo = localStorage.getItem('yamaguchi-tema');
     const temaInicial = temaSalvo || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     aplicarTema(temaInicial);
 
@@ -491,65 +644,61 @@ async function inicializar() {
     const btnToggleTema = document.getElementById('btn-theme-toggle');
     if (btnToggleTema) btnToggleTema.addEventListener('click', toggleTema);
 
-    // Registra os eventos de navegação da sidebar
-    document.querySelectorAll('.nav-item[data-page]').forEach(item => {
-        item.addEventListener('click', () => navegarPara(item.dataset.page));
-    });
-
-    // Fecha modal de confirmação ao clicar fora
-    document.getElementById('modal-confirm').addEventListener('click', (e) => {
-        if (e.target.id === 'modal-confirm') {
-            e.target.classList.remove('open');
-        }
-    });
-
-    // Tecla Esc fecha qualquer modal aberto
-    document.addEventListener('keydown', (e) => {
-        if (e.key !== 'Escape') return;
-        document.querySelectorAll('.modal-overlay.open').forEach(overlay => {
-            overlay.classList.remove('open');
-        });
-    });
-
     // ---- Lógica do menu mobile (hambúrguer) ----
     const sidebar        = document.getElementById('sidebar');
     const btnHamburger   = document.getElementById('btn-hamburger');
     const sidebarOverlay = document.getElementById('sidebar-overlay');
+    const main = document.querySelector('main');
+    const atalho = document.getElementById('skip-content');
+    const mobile = window.matchMedia('(max-width: 680px)');
 
-    /** Abre a sidebar e mostra o overlay */
-    function abrirSidebar() {
-        sidebar.classList.add('open');
-        sidebarOverlay.classList.add('open');
-        btnHamburger.setAttribute('aria-expanded', 'true');
-    }
-    /** Fecha a sidebar e esconde o overlay */
-    function fecharSidebar() {
-        sidebar.classList.remove('open');
-        sidebarOverlay.classList.remove('open');
-        btnHamburger.setAttribute('aria-expanded', 'false');
+    function definirMenuAberto(aberto) {
+        sidebar.classList.toggle('open', aberto);
+        sidebarOverlay.classList.toggle('open', aberto);
+        btnHamburger.setAttribute('aria-expanded', String(aberto));
+        main.inert = aberto;
+        atalho.inert = aberto;
     }
 
     btnHamburger.addEventListener('click', () => {
-        sidebar.classList.contains('open') ? fecharSidebar() : abrirSidebar();
+        if (mobile.matches) definirMenuAberto(!sidebar.classList.contains('open'));
     });
-    // Fecha ao clicar no overlay (fora da sidebar)
-    sidebarOverlay.addEventListener('click', fecharSidebar);
-    // Fecha ao navegar para uma página (evita sidebar aberta após navegar)
-    document.querySelectorAll('.nav-item[data-page]').forEach(item => {
-        item.addEventListener('click', fecharSidebar);
+    sidebarOverlay.addEventListener('click', () => {
+        definirMenuAberto(false);
+        btnHamburger.focus();
+    });
+    mobile.addEventListener('change', () => definirMenuAberto(false));
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && sidebar.classList.contains('open') && !document.querySelector('dialog[open]')) {
+            definirMenuAberto(false);
+            btnHamburger.focus();
+        }
     });
 
-    // Carrega a página inicial
-    navegarPara('dashboard');
+    if (await inicializarDados()) {
+        mostrarToast('Dados de demonstração carregados com sucesso!', 'info', 4000);
+    }
+
+    document.querySelectorAll('.nav-item[data-page]').forEach(item => {
+        item.addEventListener('click', () => {
+            main.inert = false;
+            navegarPara(item.dataset.page);
+            document.getElementById('topbar-title').focus();
+            definirMenuAberto(false);
+        });
+    });
+    await navegarPara('dashboard');
 }
 
 // Inicializa quando o DOM estiver pronto
-document.addEventListener('DOMContentLoaded', inicializar);
+document.addEventListener('DOMContentLoaded', () => {
+    inicializar().catch(err => mostrarToast(err.message || 'Não foi possível inicializar o painel.', 'error'));
+});
 
 // ============================================================
 // REGISTRO DO SERVICE WORKER (PWA)
 // ============================================================
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && ['http:', 'https:'].includes(location.protocol)) {
     window.addEventListener('load', () => {
         navigator.serviceWorker.register('./sw.js')
             .then(reg => console.log('[PWA] Service Worker registrado:', reg.scope))

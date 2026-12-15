@@ -4,9 +4,9 @@
  *
  * Exibe:
  *  - Cards KPI: total de ferramentas, itens críticos, movimentos do dia, última movimentação
- *  - Gráfico de barras: Top 5 ferramentas mais movimentadas
+ *  - Gráfico de barras: Top 6 ferramentas mais movimentadas
  *  - Lista de alertas de estoque baixo
- *  - Últimas 5 movimentações registradas
+ *  - Últimas 8 movimentações registradas
  */
 
 // Referência ao objeto Chart.js para poder destruí-lo antes de recriar
@@ -19,14 +19,10 @@ window.Dashboard = {
      * Carrega todos os dados e renderiza os componentes da tela.
      */
     async carregar() {
+        const vigente = iniciarCarregamento('dashboard');
         try {
-            const [ferramentas, movimentos] = await Promise.all([
-                DB.listarFerramentas(),
-                DB.listarMovimentos()
-            ]);
-
-            // Atualiza o cache global e o badge da sidebar
-            App.ferramentasCache = ferramentas;
+            const { ferramentas, movimentos } = await DB.lerInventario();
+            if (!vigente()) return;
             atualizarBadgeSidebar(ferramentas);
 
             this.renderizarKPIs(ferramentas, movimentos);
@@ -36,7 +32,7 @@ window.Dashboard = {
 
         } catch (err) {
             console.error('Erro ao carregar dashboard:', err);
-            mostrarToast('Erro ao carregar dados do dashboard.', 'error');
+            if (vigente()) mostrarToast('Erro ao carregar dados do dashboard.', 'error');
         }
     },
 
@@ -65,6 +61,7 @@ window.Dashboard = {
         document.getElementById('kpi-hoje').textContent     = movHoje;
         document.getElementById('kpi-emcampo').textContent  = emCampo;
         document.getElementById('kpi-valor').textContent    = valorFmt;
+        document.getElementById('kpi-ultimo').textContent   = formatarData(movimentos[0]?.data_movimento);
 
         // Destaca o card de críticos em vermelho se houver alertas
         const cardCriticos = document.getElementById('kpi-card-criticos');
@@ -106,20 +103,29 @@ window.Dashboard = {
             return;
         }
 
-        container.innerHTML = criticos.map(f => `
-            <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border);">
+        const alertas = document.createDocumentFragment();
+        criticos.forEach(f => {
+            const alerta = document.createElement('div');
+            alerta.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border);';
+            alerta.innerHTML = `
                 <div>
-                    <div style="font-weight:600;font-size:13px;">${f.nome}</div>
-                    <div style="font-size:11px;color:var(--text-muted);">${f.codigo} · ${CATEGORIAS[f.categoria] || f.categoria}</div>
+                    <div style="font-weight:600;font-size:13px;"></div>
+                    <div style="font-size:11px;color:var(--text-muted);"></div>
                 </div>
                 <div style="text-align:right;">
-                    <div style="font-size:18px;font-weight:800;color:${f.qtd_atual === 0 ? 'var(--danger)' : 'var(--warning)'};">
-                        ${f.qtd_atual}
-                    </div>
-                    <div style="font-size:10px;color:var(--text-muted);">mín: ${f.qtd_minima} ${f.unidade}</div>
-                </div>
-            </div>
-        `).join('');
+                    <div style="font-size:18px;font-weight:800;"></div>
+                    <div style="font-size:10px;color:var(--text-muted);"></div>
+                </div>`;
+            const [ferramenta, estoque] = alerta.children;
+            const categoria = Object.prototype.hasOwnProperty.call(CATEGORIAS, f.categoria) ? CATEGORIAS[f.categoria] : f.categoria;
+            ferramenta.firstElementChild.textContent = f.nome;
+            ferramenta.lastElementChild.textContent = `${f.codigo} · ${categoria}`;
+            estoque.firstElementChild.textContent = f.qtd_atual;
+            estoque.firstElementChild.style.color = f.qtd_atual === 0 ? 'var(--danger)' : 'var(--warning)';
+            estoque.lastElementChild.textContent = `mín: ${f.qtd_minima} ${f.unidade}`;
+            alertas.appendChild(alerta);
+        });
+        container.replaceChildren(alertas);
     },
 
     /** Renderiza a tabela com as últimas movimentações */
@@ -132,43 +138,66 @@ window.Dashboard = {
             return;
         }
 
-        tbody.innerHTML = ultimas.map(m => `
-            <tr>
-                <td>${formatarData(m.data_movimento)}</td>
+        const linhas = ultimas.map(m => {
+            const linha = document.createElement('tr');
+            linha.innerHTML = `
+                <td></td>
                 <td>
-                    <div style="font-weight:600;font-size:13px;">${m.ferramenta_nome || '—'}</div>
-                    <div style="font-size:11px;color:var(--text-muted);">${m.ferramenta_codigo || ''}</div>
+                    <div style="font-weight:600;font-size:13px;"></div>
+                    <div style="font-size:11px;color:var(--text-muted);"></div>
                 </td>
-                <td>
-                    <span class="badge badge-${m.tipo}">
-                        <span class="badge-dot"></span>
-                        ${m.tipo === 'entrada' ? 'Entrada' : 'Saída'}
-                    </span>
-                </td>
-                <td style="font-weight:700;">${m.quantidade}</td>
-                <td>${m.responsavel || '—'}</td>
-            </tr>
-        `).join('');
+                <td><span class="badge"><span class="badge-dot"></span></span></td>
+                <td style="font-weight:700;"></td>
+                <td></td>`;
+            const [data, ferramenta, tipo, quantidade, responsavel] = linha.cells;
+            data.textContent = formatarData(m.data_movimento);
+            ferramenta.firstElementChild.textContent = m.ferramenta_nome || '—';
+            ferramenta.lastElementChild.textContent = m.ferramenta_codigo || '';
+            preencherBadgeMovimento(tipo.firstElementChild, m.tipo);
+            quantidade.textContent = m.quantidade;
+            responsavel.textContent = m.responsavel || '—';
+            return linha;
+        });
+        tbody.replaceChildren(...linhas);
     },
 
     /** Renderiza o gráfico de barras com Chart.js */
     renderizarGrafico(ferramentas, movimentos) {
-        // Agrupa movimentos por ferramenta e conta o total movimentado
-        const contagem = {};
-        movimentos.forEach(m => {
-            contagem[m.ferramenta_nome] = (contagem[m.ferramenta_nome] || 0) + m.quantidade;
-        });
-
-        // Ordena e pega o top 6
-        const top6 = Object.entries(contagem)
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, 6);
-
-        const labels = top6.map(([nome]) => nome.length > 22 ? nome.slice(0, 22) + '…' : nome);
-        const valores = top6.map(([, v]) => v);
+        const porId = new Map(ferramentas.map(f => [f.id, f]));
+        const totais = new Map();
+        for (const m of movimentos) {
+            if (!totais.has(m.ferramenta_id)) {
+                const ferramenta = porId.get(m.ferramenta_id);
+                totais.set(m.ferramenta_id, {
+                    codigo: ferramenta?.codigo ?? m.ferramenta_codigo,
+                    nome: ferramenta?.nome ?? m.ferramenta_nome,
+                    quantidade: 0,
+                });
+            }
+            totais.get(m.ferramenta_id).quantidade += m.quantidade;
+        }
+        const top6 = [...totais.values()].sort((a, b) => b.quantidade - a.quantidade).slice(0, 6);
+        const nomes = top6.map(f => `[${f.codigo}] ${f.nome}`);
+        const labels = nomes.map(nome => nome.length > 25 ? nome.slice(0, 25) + '…' : nome);
+        const valores = top6.map(f => f.quantidade);
 
         const ctx = document.getElementById('grafico-movimentos');
-        if (!ctx) return;
+        const fallback = document.getElementById('grafico-movimentos-resumo');
+        const disponivel = top6.length > 0 && typeof Chart !== 'undefined';
+        ctx.parentElement.hidden = !disponivel;
+        fallback.classList.toggle('sr-only', disponivel);
+        fallback.replaceChildren();
+        if (top6.length) {
+            const lista = document.createElement('ol');
+            for (const [i, nome] of nomes.entries()) {
+                const item = document.createElement('li');
+                item.textContent = `${nome}: ${valores[i]}`;
+                lista.appendChild(item);
+            }
+            fallback.appendChild(lista);
+        } else {
+            fallback.textContent = 'Nenhuma movimentação para exibir.';
+        }
 
         // Destrói instância anterior para evitar vazamento de memória (~2-5MB por ciclo)
         if (_chartInstance) {
@@ -176,13 +205,14 @@ window.Dashboard = {
             _chartInstance = null;
         }
 
+        if (!disponivel) return;
+
         // Lê cores do tema atual via CSS (adapta ao modo claro/escuro)
         const style      = getComputedStyle(document.documentElement);
         const primary    = style.getPropertyValue('--primary').trim()     || '#004080';
         const textMuted  = style.getPropertyValue('--text-muted').trim()  || '#888888';
         const gridColor  = style.getPropertyValue('--border').trim()      || '#E0E6EF';
         const tooltipBg  = style.getPropertyValue('--sidebar-bg').trim()  || '#1A365D';
-        const textColor  = style.getPropertyValue('--text').trim()        || '#121212';
 
         // Converte hex para rgba com opacidade decrescente para efeito visual
         const hexToRgba = (hex, alpha) => {
@@ -214,6 +244,7 @@ window.Dashboard = {
                 plugins: {
                     legend: { display: false },
                     tooltip: {
+                        callbacks: { title: itens => nomes[itens[0].dataIndex] },
                         backgroundColor: tooltipBg,
                         titleFont: { size: 12 },
                         bodyFont: { size: 13 },

@@ -22,15 +22,15 @@ window.Relatorios = {
 
     /** Carrega e inicializa a tela de relatórios */
     async carregar() {
+        const vigente = iniciarCarregamento('relatorios');
         try {
-            _rel.todos     = await DB.listarMovimentos();
-            _rel.filtrados = [..._rel.todos];
-            _rel.pagina    = 1;
-
-            this.renderizarTabela();
+            const movimentos = await DB.listarMovimentos();
+            if (!vigente()) return;
+            _rel.todos = movimentos;
+            this.filtrar();
             this.registrarEventos();
         } catch (err) {
-            mostrarErroGranular(err, 'relatorios-carregar');
+            if (vigente()) mostrarErroGranular(err, 'relatorios-carregar');
         }
     },
 
@@ -46,8 +46,7 @@ window.Relatorios = {
                 _rel.pagina = 1;
                 this.filtrar();
             };
-            listeners.push({ element: el, event: 'input', handler });
-            listeners.push({ element: el, event: 'change', handler });
+            listeners.push({ element: el, event: id === 'rel-busca' ? 'input' : 'change', handler });
         });
 
         // Botões de exportação
@@ -83,17 +82,18 @@ window.Relatorios = {
 
     /** Aplica os filtros e re-renderiza */
     filtrar() {
-        const busca   = document.getElementById('rel-busca').value.toLowerCase();
+        const busca   = document.getElementById('rel-busca').value.trim().toLowerCase();
         const tipo    = document.getElementById('rel-tipo').value;
         const dataIni = document.getElementById('rel-data-ini').value;
         const dataFim = document.getElementById('rel-data-fim').value;
 
-        _rel.filtrados = _rel.todos.filter(m => {
-            const data = m.data_movimento ? m.data_movimento.split('T')[0] : '';
-
-            if (tipo && m.tipo !== tipo)   return false;
-            if (dataIni && data < dataIni) return false;
-            if (dataFim && data > dataFim) return false;
+        const periodoInvalido = dataIni && dataFim && dataIni > dataFim;
+        _rel.filtrados = periodoInvalido ? [] : _rel.todos.filter(m => {
+            if (tipo && m.tipo !== tipo) return false;
+            if (dataIni || dataFim) {
+                const data = dataLocalISO(new Date(m.data_movimento));
+                if ((dataIni && data < dataIni) || (dataFim && data > dataFim)) return false;
+            }
             if (busca && !(
                 (m.ferramenta_nome || '').toLowerCase().includes(busca) ||
                 (m.ferramenta_codigo || '').toLowerCase().includes(busca) ||
@@ -104,7 +104,11 @@ window.Relatorios = {
             return true;
         });
 
+        _rel.pagina = Math.min(_rel.pagina, Math.ceil(_rel.filtrados.length / _rel.porPagina) || 1);
         this.renderizarTabela();
+        if (periodoInvalido) {
+            document.getElementById('rel-count').textContent = 'A data inicial deve ser igual ou anterior à data final.';
+        }
     },
 
     /** Limpa todos os filtros e recarrega a lista completa */
@@ -112,9 +116,8 @@ window.Relatorios = {
         ['rel-busca', 'rel-tipo', 'rel-data-ini', 'rel-data-fim'].forEach(id => {
             document.getElementById(id).value = '';
         });
-        _rel.filtrados = [..._rel.todos];
-        _rel.pagina    = 1;
-        this.renderizarTabela();
+        _rel.pagina = 1;
+        this.filtrar();
     },
 
     /** Renderiza a tabela com paginação */
@@ -123,7 +126,6 @@ window.Relatorios = {
         const fim    = inicio + _rel.porPagina;
         const pagina = _rel.filtrados.slice(inicio, fim);
         const total  = _rel.filtrados.length;
-        const totalPaginas = Math.ceil(total / _rel.porPagina) || 1;
 
         const tbody = document.getElementById('rel-tbody');
 
@@ -146,59 +148,44 @@ window.Relatorios = {
                     </div>
                 </td></tr>`;
         } else {
-            tbody.innerHTML = pagina.map(m => `
-                <tr>
-                    <td style="white-space:nowrap;font-size:12px;">${formatarData(m.data_movimento)}</td>
-                    <td class="font-mono">${m.ferramenta_codigo || '—'}</td>
-                    <td>
-                        <div style="font-weight:600;">${m.ferramenta_nome || '—'}</div>
-                    </td>
-                    <td>
-                        <span class="badge badge-${m.tipo}">
-                            <span class="badge-dot"></span>
-                            ${m.tipo === 'entrada' ? 'Entrada' : 'Saída'}
-                        </span>
-                    </td>
-                    <td style="font-weight:700;text-align:center;">${m.quantidade}</td>
-                    <td>${m.responsavel || '—'}</td>
-                    <td>${m.maquina_destino || '—'}</td>
-                    <td style="font-size:12px;color:var(--text-muted);max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${m.observacoes || ''}">
-                        ${m.observacoes || '—'}
-                    </td>
-                </tr>
-            `).join('');
+            const linhas = pagina.map(m => {
+                const linha = document.createElement('tr');
+                linha.innerHTML = `
+                    <td style="white-space:nowrap;font-size:12px;"></td>
+                    <td class="font-mono"></td>
+                    <td><div style="font-weight:600;"></div></td>
+                    <td><span class="badge"><span class="badge-dot"></span></span></td>
+                    <td style="font-weight:700;text-align:center;"></td>
+                    <td></td>
+                    <td></td>
+                    <td style="font-size:12px;color:var(--text-muted);max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></td>`;
+                const [data, codigo, ferramenta, tipo, quantidade, responsavel, maquina, observacoes] = linha.cells;
+                data.textContent = formatarData(m.data_movimento);
+                codigo.textContent = m.ferramenta_codigo || '—';
+                ferramenta.firstElementChild.textContent = m.ferramenta_nome || '—';
+                preencherBadgeMovimento(tipo.firstElementChild, m.tipo);
+                quantidade.textContent = m.quantidade;
+                responsavel.textContent = m.responsavel || '—';
+                maquina.textContent = m.maquina_destino || '—';
+                observacoes.title = m.observacoes || '';
+                observacoes.textContent = m.observacoes || '—';
+                return linha;
+            });
+            tbody.replaceChildren(...linhas);
         }
 
         // Atualiza paginação
-        this.renderizarPaginacao(total, totalPaginas);
+        this.renderizarPaginacao(total);
     },
 
     /** Renderiza os controles de paginação */
-    renderizarPaginacao(total, totalPaginas) {
-        const el = document.getElementById('rel-paginacao');
-        if (total === 0) { el.innerHTML = ''; return; }
-
-        const inicio = Math.min((_rel.pagina - 1) * _rel.porPagina + 1, total);
-        const fim    = Math.min(_rel.pagina * _rel.porPagina, total);
-
-        // Gera botões de páginas (máx 5 visíveis)
-        let pagBtns = '';
-        const range = 2;
-        for (let i = 1; i <= totalPaginas; i++) {
-            if (i === 1 || i === totalPaginas || (i >= _rel.pagina - range && i <= _rel.pagina + range)) {
-                pagBtns += `<button class="page-btn ${i === _rel.pagina ? 'active' : ''}" onclick="Relatorios.irPara(${i})">${i}</button>`;
-            } else if (i === _rel.pagina - range - 1 || i === _rel.pagina + range + 1) {
-                pagBtns += `<span style="padding:5px 4px;color:var(--text-muted);">…</span>`;
-            }
-        }
-
-        el.innerHTML = `
-            <span>Exibindo ${inicio}–${fim} de ${total}</span>
-            <div class="pagination-btns">
-                <button class="page-btn" onclick="Relatorios.irPara(${_rel.pagina - 1})" ${_rel.pagina === 1 ? 'disabled style="opacity:.4;cursor:not-allowed"' : ''}>‹ Anterior</button>
-                ${pagBtns}
-                <button class="page-btn" onclick="Relatorios.irPara(${_rel.pagina + 1})" ${_rel.pagina === totalPaginas ? 'disabled style="opacity:.4;cursor:not-allowed"' : ''}>Próximo ›</button>
-            </div>`;
+    renderizarPaginacao(total) {
+        renderizarPaginacao(document.getElementById('rel-paginacao'), {
+            pagina: _rel.pagina,
+            porPagina: _rel.porPagina,
+            total,
+            irPara: pagina => this.irPara(pagina),
+        });
     },
 
     /** Navega para uma página específica */
@@ -225,22 +212,22 @@ window.Relatorios = {
             m.quantidade,
             m.responsavel       || '',
             m.maquina_destino   || '',
-            (m.observacoes      || '').replace(/"/g, '""'),
-        ].map(v => `"${v}"`).join(';'));
+            m.observacoes       || '',
+        ].map(celulaCSV).join(';'));
 
         const csv  = '\uFEFF' + [cabecalho.join(';'), ...linhas].join('\r\n'); // BOM para Excel
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-        this._download(blob, `yamaguchi_historico_${this._dataArquivo()}.csv`);
+        baixarArquivo(blob, `yamaguchi_historico_${this._dataArquivo()}.csv`);
         mostrarToast(`${_rel.filtrados.length} registros exportados em CSV.`, 'success');
     },
 
     /** Exporta backup completo do banco como JSON */
-    async exportarJSON() {
+    async exportarJSON(arquivo = `yamaguchi_backup_${this._dataArquivo()}.json`) {
         try {
             const dados = await DB.exportarDados();
             const json  = JSON.stringify(dados, null, 2);
             const blob  = new Blob([json], { type: 'application/json' });
-            this._download(blob, `yamaguchi_backup_${this._dataArquivo()}.json`);
+            baixarArquivo(blob, arquivo);
             mostrarToast('Backup completo exportado com sucesso!', 'success');
         } catch (err) {
             mostrarErroGranular(err, 'relatorios-exportar-json');
@@ -250,49 +237,59 @@ window.Relatorios = {
     /** Importa backup JSON e restaura os dados */
     async importarJSON(arquivo) {
         if (!arquivo) return;
-
-        const ok = await confirmar(
-            'Restaurar Backup',
-            'ATENÇÃO: Esta ação substituirá TODOS os dados atuais pelos dados do arquivo. Deseja continuar?',
-            'Restaurar'
-        );
-        if (!ok) return;
-
-        const reader = new FileReader();
-        reader.onload = async (e) => {
-            try {
-                const dados = JSON.parse(e.target.result);
-                if (!dados.ferramentas || !dados.movimentos) throw new Error('Formato inválido');
-
-                await DB.importarDados(dados);
-                mostrarToast('Backup restaurado com sucesso!', 'success');
-                await this.carregar();
-            } catch (err) {
-                mostrarErroGranular(err, 'relatorios-importar-json');
-            }
-        };
-        reader.readAsText(arquivo);
-
-        // Reseta o input para permitir reimportar o mesmo arquivo
+        // Permite escolher novamente o mesmo arquivo, inclusive após cancelar.
         document.getElementById('input-importar').value = '';
-    },
+        const botao = document.getElementById('btn-importar-json');
+        if (botao.disabled) return;
+        botao.disabled = true;
+        try {
+            let texto;
+            try {
+                texto = await arquivo.text();
+            } catch {
+                throw new Error('Não foi possível ler o arquivo de backup.');
+            }
 
-    /** Dispara download de um Blob */
-    _download(blob, nome) {
-        const url = URL.createObjectURL(blob);
-        const a   = document.createElement('a');
-        a.href = url; a.download = nome;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+            let dados;
+            try {
+                dados = JSON.parse(texto.replace(/^\uFEFF/, ''));
+            } catch {
+                throw new Error('O arquivo de backup não contém um JSON válido.');
+            }
+
+            DB.validarBackup(dados);
+            if (App.paginaAtual !== 'relatorios') return;
+            const resumo = `${arquivo.name} contém ${dados.ferramentas.length} ferramenta(s) e ${dados.movimentos.length} movimento(s).`;
+            const ok = await confirmar(
+                'Restaurar Backup',
+                resumo + '\n\nA restauração substituirá todo o estoque e o histórico atuais. Você pode baixar uma cópia antes de restaurar.',
+                'Restaurar',
+                () => this.exportarJSON(`yamaguchi_antes_restauracao_${this._dataArquivo()}.json`)
+            );
+            if (!ok) return;
+
+            const { movimentosSemFerramenta } = await DB.importarDados(dados);
+            if (movimentosSemFerramenta) {
+                const detalhe = movimentosSemFerramenta === 1
+                    ? '1 movimento sem ferramenta cadastrada foi preservado no histórico.'
+                    : `${movimentosSemFerramenta} movimentos sem ferramenta cadastrada foram preservados no histórico.`;
+                mostrarToast(`Backup restaurado. ${detalhe}`, 'warning', 7000);
+            } else {
+                mostrarToast('Backup restaurado com sucesso!', 'success');
+            }
+            await inventarioAlterado();
+        } catch (err) {
+            mostrarToast(err.message || 'Não foi possível restaurar o backup.', 'error');
+        } finally {
+            botao.disabled = false;
+        }
     },
 
     /** Formata a data atual para nome de arquivo: YYYYMMDD_HHMM */
     _dataArquivo() {
-        // Remove hífens e ':' e substitui o 'T' separador por '_'
-        return new Date().toISOString().slice(0, 16)
-            .replace(/-|:/g, '')
-            .replace('T', '_');
+        const agora = new Date();
+        const hora = String(agora.getHours()).padStart(2, '0');
+        const minuto = String(agora.getMinutes()).padStart(2, '0');
+        return `${dataLocalISO(agora).replace(/-/g, '')}_${hora}${minuto}`;
     }
 };

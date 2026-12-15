@@ -1,10 +1,8 @@
 /**
  * bi.js — BI Engine for Yamaguchi Dashboard
  * Aggregates movement + tool data into KPIs and insights
- * Includes caching, real-time calculations, and drill-down data
+ * Computes metrics from a consistent inventory snapshot
  */
-
-const BI_CACHE_TTL = 3600 * 1000; // 1 hour cache
 
 // ============================================================
 // MAIN AGGREGATION FUNCTION
@@ -14,74 +12,44 @@ const BI_CACHE_TTL = 3600 * 1000; // 1 hour cache
  * Computes all BI metrics and KPIs
  * @param {Array} ferramentas - All tools
  * @param {Array} movimentos - All movements (ordered by date DESC)
- * @returns {Promise<Object>} Aggregated metrics
+ * @returns {Object} Aggregated metrics
  */
-async function calcularMetricasBI(ferramentas, movimentos) {
-    try {
-        // Check cache first
-        const cached = await obterCacheBI('daily_snapshot');
-        if (cached && !expirado(cached)) {
-            console.log('[BI] Cache hit - usando dados cacheados');
-            return cached.data;
-        }
+function calcularMetricasBI(ferramentas, movimentos) {
+    return {
+        // === KPI CARDS ===
+        kpis: {
+            total_ferramentas: ferramentas.length,
+            total_valor_estoque: ferramentas.reduce((sum, f) =>
+                sum + (f.qtd_atual * (f.custo_unitario || 0)), 0),
+            ferramentas_criticas: ferramentas.filter(f => f.qtd_atual <= f.qtd_minima).length,
+            ferramentas_disponiveis: ferramentas.filter(f => f.qtd_atual > f.qtd_minima).length,
+            movimentos_hoje: contarMovimentosPorData(movimentos, new Date()),
+        },
 
-        console.log('[BI] Cache miss - calculando métricas...');
-        const startTime = performance.now();
+        // === TOP 10 TOOLS ===
+        top_ferramentas: calcularTopFerramentas(movimentos, ferramentas),
 
-        // Compute all metrics
-        const metricas = {
-            // === KPI CARDS ===
-            kpis: {
-                total_ferramentas: ferramentas.length,
-                total_valor_estoque: ferramentas.reduce((sum, f) => 
-                    sum + (f.qtd_atual * (f.custo_unitario || 0)), 0),
-                ferramentas_criticas: ferramentas.filter(f => f.qtd_atual <= f.qtd_minima).length,
-                ferramentas_disponiveis: ferramentas.filter(f => f.qtd_atual > f.qtd_minima).length,
-                movimentos_hoje: contarMovimentosPorData(movimentos, new Date()),
-            },
+        // === USAGE BY CATEGORY ===
+        uso_por_categoria: calcularUsoPorCategoria(movimentos, ferramentas),
 
-            // === TOP 10 TOOLS ===
-            top_ferramentas: calcularTopFerramentas(movimentos, ferramentas, 10),
+        // === TREND: Last 30 days ===
+        tendencia_30dias: calcularTendencia30Dias(movimentos),
 
-            // === USAGE BY CATEGORY ===
-            uso_por_categoria: calcularUsoPorCategoria(movimentos, ferramentas),
+        // === TOOL LIFECYCLE ===
+        idade_ferramentas: calcularIdadeFerramentas(ferramentas),
 
-            // === TREND: Last 30 days ===
-            tendencia_30dias: calcularTendencia30Dias(movimentos),
+        // === SUPPLIER QUALITY ===
+        qualidade_fornecedor: calcularQualidadeFornecedor(ferramentas),
 
-            // === TOOL LIFECYCLE ===
-            idade_ferramentas: calcularIdadeFerramentas(ferramentas),
+        // === HOURLY HEATMAP (24 hours) ===
+        movimentos_por_hora: calcularMovimentosPorHora(movimentos),
 
-            // === SUPPLIER QUALITY ===
-            qualidade_fornecedor: calcularQualidadeFornecedor(ferramentas),
+        // === MACHINE UTILIZATION ===
+        utilizacao_maquinas: calcularUtilizacaoMaquinas(movimentos),
 
-            // === HOURLY HEATMAP (24 hours) ===
-            movimentos_por_hora: calcularMovimentosPorHora(movimentos),
-
-            // === MACHINE UTILIZATION ===
-            utilizacao_maquinas: calcularUtilizacaoMaquinas(movimentos),
-
-            // === COST ANALYSIS ===
-            analise_custos: calcularAnaliseCustos(ferramentas),
-        };
-
-        const duration = performance.now() - startTime;
-        console.log(`[BI] Métricas calculadas em ${duration.toFixed(2)}ms`);
-
-        // Cache results
-        await salvarCacheBI({
-            type: 'daily_snapshot',
-            date: new Date().toISOString().split('T')[0],
-            data: metricas,
-            created_at: new Date().toISOString(),
-            expires_at: new Date(Date.now() + BI_CACHE_TTL).toISOString(),
-        });
-
-        return metricas;
-    } catch (err) {
-        console.error('[BI] Erro ao calcular métricas:', err);
-        throw err;
-    }
+        // === COST ANALYSIS ===
+        analise_custos: calcularAnaliseCustos(ferramentas),
+    };
 }
 
 // ============================================================
@@ -93,25 +61,29 @@ async function calcularMetricasBI(ferramentas, movimentos) {
  */
 function calcularTopFerramentas(movimentos, ferramentas, n = 10) {
     const contagem = {};
+    const porId = new Map(ferramentas.map(f => [f.id, f]));
+    const historico = new Map();
 
     // Count total quantity moved per tool
     movimentos.forEach(m => {
         contagem[m.ferramenta_id] = (contagem[m.ferramenta_id] || 0) + m.quantidade;
+        if (!historico.has(m.ferramenta_id)) historico.set(m.ferramenta_id, m);
     });
 
     // Map to tool details + sort
     return Object.entries(contagem)
         .map(([ferrId, quantidade]) => {
-            const ferr = ferramentas.find(f => f.id === Number(ferrId));
+            const ferr = porId.get(Number(ferrId));
+            const movimento = historico.get(Number(ferrId));
             return {
                 id: ferrId,
-                nome: ferr?.nome || '—',
-                codigo: ferr?.codigo || '—',
+                nome: ferr?.nome || movimento.ferramenta_nome || '—',
+                codigo: ferr?.codigo || movimento.ferramenta_codigo || '—',
                 categoria: ferr?.categoria || '—',
                 quantidade_movida: quantidade,
                 valor_total: quantidade * (ferr?.custo_unitario || 0),
                 qtd_atual: ferr?.qtd_atual || 0,
-                margem_estoque: ferr ? ferr.qtd_atual / ferr.qtd_minima : 0,
+                margem_estoque: ferr?.qtd_minima ? ferr.qtd_atual / ferr.qtd_minima : 0,
             };
         })
         .sort((a, b) => b.quantidade_movida - a.quantidade_movida)
@@ -123,9 +95,10 @@ function calcularTopFerramentas(movimentos, ferramentas, n = 10) {
  */
 function calcularUsoPorCategoria(movimentos, ferramentas) {
     const uso = {};
+    const porId = new Map(ferramentas.map(f => [f.id, f]));
 
     movimentos.forEach(m => {
-        const ferr = ferramentas.find(f => f.id === m.ferramenta_id);
+        const ferr = porId.get(m.ferramenta_id);
         if (ferr) {
             uso[ferr.categoria] = (uso[ferr.categoria] || 0) + m.quantidade;
         }
@@ -150,13 +123,13 @@ function calcularTendencia30Dias(movimentos) {
     for (let i = 0; i < 30; i++) {
         const data = new Date(agora);
         data.setDate(data.getDate() - i);
-        const dataStr = data.toISOString().split('T')[0];
+        const dataStr = dataLocalISO(data);
         dias[dataStr] = 0;
     }
 
     // Count movements per day
     movimentos.forEach(m => {
-        const dataStr = m.data_movimento.split('T')[0];
+        const dataStr = dataLocalISO(new Date(m.data_movimento));
         if (dias.hasOwnProperty(dataStr)) {
             dias[dataStr]++;
         }
@@ -196,7 +169,7 @@ function calcularIdadeFerramentas(ferramentas) {
  * Supplier quality score
  */
 function calcularQualidadeFornecedor(ferramentas) {
-    const fornecedores = {};
+    const fornecedores = Object.create(null);
 
     ferramentas.forEach(f => {
         const nome = f.fornecedor || 'Sem fornecedor';
@@ -239,7 +212,7 @@ function calcularMovimentosPorHora(movimentos) {
  * Machine utilization: which machines are getting most activity
  */
 function calcularUtilizacaoMaquinas(movimentos) {
-    const maquinas = {};
+    const maquinas = Object.create(null);
 
     movimentos.forEach(m => {
         const maquina = m.maquina_destino || 'Sem máquina';
@@ -296,80 +269,13 @@ function calcularAnaliseCustos(ferramentas) {
  * Helper: Count movements for a specific date
  */
 function contarMovimentosPorData(movimentos, data) {
-    const dataStr = data.toISOString().split('T')[0];
-    return movimentos.filter(m => m.data_movimento.split('T')[0] === dataStr).length;
-}
-
-// ============================================================
-// CACHE FUNCTIONS
-// ============================================================
-
-async function obterCacheBI(type) {
-    try {
-        const db = await abrirBanco();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction('bi_cache', 'readonly');
-            const index = tx.objectStore('bi_cache').index('type');
-            const request = index.get(type);
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-        });
-    } catch (err) {
-        console.warn('[BI] Erro ao obter cache:', err);
-        return null;
-    }
-}
-
-async function salvarCacheBI(dados) {
-    try {
-        const db = await abrirBanco();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction('bi_cache', 'readwrite');
-            const request = tx.objectStore('bi_cache').put(dados);
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-        });
-    } catch (err) {
-        console.warn('[BI] Erro ao salvar cache:', err);
-    }
-}
-
-async function limparCacheExpirado() {
-    try {
-        const db = await abrirBanco();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction('bi_cache', 'readwrite');
-            const store = tx.objectStore('bi_cache');
-            const agora = new Date().toISOString();
-            
-            const index = store.index('expires_at');
-            const range = IDBKeyRange.upperBound(agora);
-            const request = index.openCursor(range);
-            
-            request.onsuccess = (e) => {
-                const cursor = e.target.result;
-                if (cursor) {
-                    cursor.delete();
-                    cursor.continue();
-                } else {
-                    resolve();
-                }
-            };
-            request.onerror = () => reject(request.error);
-        });
-    } catch (err) {
-        console.warn('[BI] Erro ao limpar cache:', err);
-    }
-}
-
-function expirado(cache) {
-    return new Date(cache.expires_at) < new Date();
+    const dataStr = dataLocalISO(data);
+    return movimentos.filter(m => dataLocalISO(new Date(m.data_movimento)) === dataStr).length;
 }
 
 // Export
 window.BI = {
     calcularMetricasBI,
-    limparCacheExpirado,
     calcularTopFerramentas,
     calcularUsoPorCategoria,
     calcularTendencia30Dias,

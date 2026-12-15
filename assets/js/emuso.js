@@ -7,6 +7,8 @@
  * Permite registrar devolução rápida diretamente da tabela.
  */
 
+let _registrandoDevolucao = false;
+
 window.EmUso = {
 
     /**
@@ -15,19 +17,18 @@ window.EmUso = {
      * para determinar quantas unidades estão efetivamente em campo.
      */
     async carregar() {
+        const vigente = iniciarCarregamento('emuso');
         try {
-            const [ferramentas, movimentos] = await Promise.all([
-                DB.listarFerramentas(),
-                DB.listarMovimentos()
-            ]);
+            const { ferramentas, movimentos } = await DB.lerInventario();
+            if (!vigente()) return;
 
             // Calcula quais saídas estão pendentes de devolução
             const emCampo = this.calcularEmCampo(movimentos);
-            this.renderizarTabela(emCampo, ferramentas);
-            this.atualizarBadge(emCampo);
+            this.renderizarTabela(emCampo, ferramentas, movimentos);
+            this.atualizarBadge(emCampo.length);
         } catch (err) {
             console.error('Erro ao carregar Em Uso:', err);
-            mostrarToast('Erro ao carregar ferramentas em uso.', 'error');
+            if (vigente()) mostrarToast('Erro ao carregar ferramentas em uso.', 'error');
         }
     },
 
@@ -40,47 +41,34 @@ window.EmUso = {
      * @returns {Array} Lista de movimentos de saída ainda em aberto
      */
     calcularEmCampo(movimentos) {
-        // Agrupa por ferramenta_id, ordem cronológica crescente
-        const porFerramenta = {};
-        [...movimentos].reverse().forEach(m => {
-            if (!porFerramenta[m.ferramenta_id]) {
-                porFerramenta[m.ferramenta_id] = [];
+        const filas = new Map();
+        for (let i = movimentos.length - 1; i >= 0; i--) {
+            const movimento = movimentos[i];
+            const id = movimento.ferramenta_id;
+            if (!filas.has(id)) filas.set(id, { saidas: [], primeiraAberta: 0 });
+            const fila = filas.get(id);
+
+            if (movimento.tipo === 'saida') {
+                fila.saidas.push({ ...movimento });
+                continue;
             }
-            porFerramenta[m.ferramenta_id].push(m);
-        });
+
+            // Entradas abatem as saídas mais antigas. O índice nunca revisita uma saída encerrada.
+            let restante = movimento.quantidade;
+            while (restante > 0 && fila.primeiraAberta < fila.saidas.length) {
+                const saida = fila.saidas[fila.primeiraAberta];
+                const abate = Math.min(saida.quantidade, restante);
+                saida.quantidade -= abate;
+                restante -= abate;
+                if (saida.quantidade === 0) fila.primeiraAberta++;
+            }
+        }
 
         const abertas = [];
-
-        Object.values(porFerramenta).forEach(movs => {
-            // Saldo acumulado: saídas abertas que ainda não tiveram retorno
-            let saldoPendente = 0;
-            const saidasPendentes = [];
-
-            movs.forEach(m => {
-                if (m.tipo === 'saida') {
-                    saldoPendente += m.quantidade;
-                    saidasPendentes.push({ ...m, _qtdAberta: m.quantidade });
-                } else {
-                    // Entrada: abate das saídas mais antigas (FIFO)
-                    let restante = m.quantidade;
-                    for (const s of saidasPendentes) {
-                        if (restante <= 0) break;
-                        const abate = Math.min(s._qtdAberta, restante);
-                        s._qtdAberta -= abate;
-                        restante -= abate;
-                    }
-                    saldoPendente -= m.quantidade;
-                }
-            });
-
-            // Adiciona apenas as saídas com saldo ainda aberto
-            saidasPendentes
-                .filter(s => s._qtdAberta > 0)
-                .forEach(s => abertas.push({ ...s, quantidade: s._qtdAberta }));
-        });
-
-        // Ordena por data mais antiga primeiro (mais urgentes no topo)
-        return abertas.sort((a, b) => new Date(a.data_movimento) - new Date(b.data_movimento));
+        for (const fila of filas.values()) {
+            for (let i = fila.primeiraAberta; i < fila.saidas.length; i++) abertas.push(fila.saidas[i]);
+        }
+        return ordenarMovimentos(abertas).reverse();
     },
 
     /**
@@ -88,16 +76,16 @@ window.EmUso = {
      * @param {Array} emCampo - Saídas abertas calculadas
      * @param {Array} ferramentas - Lista completa de ferramentas (para referência)
      */
-    renderizarTabela(emCampo, ferramentas) {
+    renderizarTabela(emCampo, ferramentas, movimentos) {
         const tbody = document.getElementById('emuso-tbody');
-        const hoje  = new Date();
-        hoje.setHours(0, 0, 0, 0);
-
-        // Atualiza contadores no painel
-        const atrasadas = emCampo.filter(m => {
-            if (!m.previsao_retorno) return false;
-            return new Date(m.previsao_retorno) < hoje;
-        });
+        const foco = tbody.contains(document.activeElement) ? document.activeElement.dataset.saidaId : null;
+        const hoje = dataLocalISO();
+        const atrasadas = emCampo.filter(m => m.previsao_retorno && m.previsao_retorno < hoje);
+        const porId = new Map(ferramentas.map(f => [f.id, f]));
+        const ultimosIds = new Map();
+        for (const m of movimentos) {
+            ultimosIds.set(m.ferramenta_id, Math.max(ultimosIds.get(m.ferramenta_id) || 0, m.id));
+        }
 
         document.getElementById('emuso-count').textContent =
             `${emCampo.length} saída${emCampo.length !== 1 ? 's' : ''} aberta${emCampo.length !== 1 ? 's' : ''}`;
@@ -121,17 +109,17 @@ window.EmUso = {
                         <div class="empty-state-sub">Todas as saídas foram devolvidas.</div>
                     </div>
                 </td></tr>`;
+            if (foco) document.getElementById('emuso-title').focus();
             return;
         }
 
-        tbody.innerHTML = emCampo.map(m => {
+        const linhas = document.createDocumentFragment();
+        emCampo.forEach(m => {
             // Determina status do prazo de retorno
             let statusHtml = '<span class="badge badge-ok"><span class="badge-dot"></span>Em dia</span>';
             if (m.previsao_retorno) {
-                const prevData = new Date(m.previsao_retorno);
-                prevData.setHours(0, 0, 0, 0);
-                const diasRestantes = Math.round((prevData - hoje) / (1000 * 60 * 60 * 24));
-                if (prevData < hoje) {
+                const diasRestantes = (Date.parse(m.previsao_retorno) - Date.parse(hoje)) / 86_400_000;
+                if (diasRestantes < 0) {
                     const atraso = Math.abs(diasRestantes);
                     statusHtml = `<span class="badge badge-danger"><span class="badge-dot"></span>Atrasado ${atraso}d</span>`;
                 } else if (diasRestantes <= 2) {
@@ -142,26 +130,23 @@ window.EmUso = {
             }
 
             // Destaca linha se atrasada
-            const rowClass = (m.previsao_retorno && new Date(m.previsao_retorno) < hoje) ? 'class="row-overdue"' : '';
+            const linha = document.createElement('tr');
+            linha.classList.toggle('row-overdue', Boolean(m.previsao_retorno && m.previsao_retorno < hoje));
 
-            return `
-            <tr ${rowClass}>
-                <td style="white-space:nowrap;font-size:12px;">${formatarData(m.data_movimento)}</td>
+            linha.innerHTML = `
+                <td style="white-space:nowrap;font-size:12px;"></td>
                 <td>
-                    <div style="font-weight:600;">${m.ferramenta_nome || '—'}</div>
-                    <div style="font-size:11px;color:var(--text-muted);">${m.ferramenta_codigo || ''}</div>
+                    <div style="font-weight:600;"></div>
+                    <div style="font-size:11px;color:var(--text-muted);"></div>
                 </td>
-                <td style="font-weight:700;font-size:15px;">${m.quantidade}</td>
-                <td>${m.responsavel || '—'}</td>
-                <td>${m.maquina_destino || '—'}</td>
-                <td style="white-space:nowrap;">
-                    ${m.previsao_retorno ? formatarDataCurta(m.previsao_retorno) : '<span style="color:var(--text-muted)">—</span>'}
-                </td>
+                <td style="font-weight:700;font-size:15px;"></td>
+                <td></td>
+                <td></td>
+                <td style="white-space:nowrap;"></td>
                 <td>${statusHtml}</td>
                 <td>
                     <button
                         class="btn btn-success btn-sm"
-                        onclick="EmUso.registrarDevolucao(${m.ferramenta_id}, '${(m.ferramenta_nome || '').replace(/'/g, "\\'")}', ${m.quantidade})"
                         title="Registrar devolução desta ferramenta"
                     >
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="13" height="13">
@@ -169,67 +154,90 @@ window.EmUso = {
                         </svg>
                         Devolver
                     </button>
-                </td>
-            </tr>`;
-        }).join('');
+                </td>`;
+            const [data, ferramenta, quantidade, responsavel, maquina, previsao] = linha.cells;
+            data.textContent = formatarData(m.data_movimento);
+            ferramenta.firstElementChild.textContent = m.ferramenta_nome || '—';
+            ferramenta.lastElementChild.textContent = m.ferramenta_codigo || '';
+            quantidade.textContent = m.quantidade;
+            responsavel.textContent = m.responsavel || '—';
+            maquina.textContent = m.maquina_destino || '—';
+            previsao.textContent = m.previsao_retorno ? formatarDataCurta(m.previsao_retorno) : '—';
+            if (!m.previsao_retorno) previsao.style.color = 'var(--text-muted)';
+            const botao = linha.querySelector('button');
+            botao.dataset.saidaId = m.id;
+            botao.setAttribute('aria-label', `Devolver ${m.ferramenta_codigo || m.ferramenta_nome || 'ferramenta'}, ${m.quantidade} em aberto`);
+            const cadastro = porId.get(m.ferramenta_id);
+            if (cadastro) {
+                botao.addEventListener('click', () => this.registrarDevolucao(m, cadastro, ultimosIds.get(cadastro.id)));
+            } else {
+                botao.disabled = true;
+                botao.textContent = 'Cadastro excluído';
+                botao.removeAttribute('aria-label');
+            }
+            linhas.appendChild(linha);
+        });
+        tbody.replaceChildren(linhas);
+        if (foco) {
+            (tbody.querySelector(`button[data-saida-id="${CSS.escape(foco)}"]:enabled`) ||
+                document.getElementById('emuso-title')).focus();
+        }
     },
 
     /**
      * Atualiza o badge "Em Uso" na sidebar com a quantidade de saídas abertas.
-     * @param {Array} emCampo
+     * @param {number} total
      */
-    atualizarBadge(emCampo) {
+    atualizarBadge(total) {
         const badge = document.getElementById('badge-emuso');
         if (!badge) return;
-        if (emCampo.length > 0) {
-            badge.textContent = emCampo.length;
+        if (total > 0) {
+            badge.textContent = total;
             badge.classList.add('show');
         } else {
             badge.classList.remove('show');
         }
+        badge.closest('button').setAttribute('aria-label', total
+            ? `Em Uso, ${total} ${total === 1 ? 'saída aberta' : 'saídas abertas'}`
+            : 'Em Uso');
     },
 
-    /**
-     * Abre o módulo de movimentos pré-selecionado para registrar
-     * uma entrada de devolução da ferramenta especificada.
-     *
-     * @param {number} ferrId - ID da ferramenta
-     * @param {string} nome   - Nome da ferramenta (para contexto)
-     * @param {number} qtd    - Quantidade em campo (sugerida para devolução)
-     */
-    async registrarDevolucao(ferrId, nome, qtd) {
-        const ok = await confirmar(
-            'Registrar Devolução',
-            `Confirmar devolução de ${qtd} un. de "${nome}"? Isso registrará uma entrada.`,
-            'Registrar Entrada'
-        );
-        if (!ok) return;
-
-        // Usa modal estilizado em vez do prompt() nativo (incompatível com PWA standalone)
-        const responsavel = await solicitarTexto(
-            'Responsável pela Devolução',
-            `Informe o nome de quem está devolvendo "${nome}".`,
-            'Ex: João Silva'
-        );
-        if (!responsavel) {
-            mostrarToast('Responsável é obrigatório.', 'warning');
-            return;
-        }
-
+    /** Registra uma entrada pela fila de devoluções da ferramenta. */
+    async registrarDevolucao(saida, ferramenta, ultimoMovimentoId) {
+        if (_registrandoDevolucao) return;
+        _registrandoDevolucao = true;
+        const nome = saida.ferramenta_nome || ferramenta.nome;
         try {
+            const ok = await confirmar(
+                'Registrar Devolução',
+                `Devolver ${saida.quantidade} ${ferramenta.unidade} de "${nome}"? A entrada será aplicada às saídas mais antigas desta ferramenta.`,
+                'Registrar Entrada'
+            );
+            if (!ok) return;
+
+            const responsavel = await solicitarTexto(
+                'Responsável pela Devolução',
+                `Informe o nome de quem está devolvendo "${nome}".`,
+                'Ex: João Silva'
+            );
+            if (!responsavel) return;
+
             await DB.adicionarMovimento({
-                ferramenta_id:    ferrId,
-                tipo:             'entrada',
-                quantidade:       qtd,
-                responsavel:      responsavel.trim(),
-                maquina_destino:  '',
+                ferramenta_id: ferramenta.id,
+                tipo: 'entrada',
+                quantidade: saida.quantidade,
+                responsavel,
+                maquina_destino: '',
                 previsao_retorno: '',
-                observacoes:      'Devolução registrada via "Em Uso"',
-            });
+                observacoes: 'Devolução registrada via "Em Uso"',
+            }, { ferramentaOriginal: ferramenta, ultimoMovimentoId });
             mostrarToast(`Devolução de "${nome}" registrada!`, 'success');
-            await this.carregar();
+            await inventarioAlterado();
         } catch (err) {
-            mostrarToast(err.message || 'Erro ao registrar devolução.', 'error');
+            mostrarErroGranular(err, 'registrar-devolucao');
+            if (App.paginaAtual === 'emuso') await this.carregar();
+        } finally {
+            _registrandoDevolucao = false;
         }
     }
 };

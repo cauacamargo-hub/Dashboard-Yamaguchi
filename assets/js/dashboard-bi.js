@@ -3,8 +3,6 @@
  * Renders charts, KPIs, and interactive reports
  */
 
-let _biChartInstance = null;
-
 window.DashboardBI = {
     estado: {
         metricas: null,
@@ -12,14 +10,11 @@ window.DashboardBI = {
     },
 
     async carregar() {
+        const vigente = iniciarCarregamento('bi');
         try {
-            const [ferramentas, movimentos] = await Promise.all([
-                DB.listarFerramentas(),
-                DB.listarMovimentos(),
-            ]);
-
-            // Calculate metrics (with caching via BI engine)
-            const metricas = await BI.calcularMetricasBI(ferramentas, movimentos);
+            const { ferramentas, movimentos } = await DB.lerInventario();
+            if (!vigente()) return;
+            const metricas = BI.calcularMetricasBI(ferramentas, movimentos);
             this.estado.metricas = metricas;
 
             // Render all components
@@ -34,7 +29,7 @@ window.DashboardBI = {
 
             this.registrarEventos();
         } catch (err) {
-            mostrarErroGranular(err, 'dashboard-bi-carregar');
+            if (vigente()) mostrarErroGranular(err, 'dashboard-bi-carregar');
         }
     },
 
@@ -48,7 +43,7 @@ window.DashboardBI = {
                 <div class="kpi-card-bi" style="--accent: var(--primary);">
                     <div class="kpi-label">Total de Ferramentas</div>
                     <div class="kpi-value">${kpis.total_ferramentas}</div>
-                    <div class="kpi-sub">${kpis.ferramentas_disponiveis} disponíveis</div>
+                    <div class="kpi-sub">${kpis.ferramentas_disponiveis} acima do mínimo</div>
                 </div>
                 <div class="kpi-card-bi" style="--accent: var(--warning);">
                     <div class="kpi-label">Valor Total do Estoque</div>
@@ -58,7 +53,7 @@ window.DashboardBI = {
                 <div class="kpi-card-bi" style="--accent: ${kpis.ferramentas_criticas > 0 ? 'var(--danger)' : 'var(--success)'};">
                     <div class="kpi-label">Estoque Crítico</div>
                     <div class="kpi-value">${kpis.ferramentas_criticas}</div>
-                    <div class="kpi-sub">ferramentas abaixo do mínimo</div>
+                    <div class="kpi-sub">ferramentas no mínimo ou abaixo</div>
                 </div>
                 <div class="kpi-card-bi" style="--accent: var(--info-light);">
                     <div class="kpi-label">Movimentos Hoje</div>
@@ -71,10 +66,38 @@ window.DashboardBI = {
         container.innerHTML = htmlKPIs;
     },
 
+    renderizarGrafico(canvas, config) {
+        const painel = canvas.parentElement.parentElement;
+        let resumo = painel.querySelector('.chart-summary');
+        if (!resumo) {
+            resumo = document.createElement('div');
+            resumo.className = 'chart-summary';
+            resumo.setAttribute('role', 'group');
+            resumo.setAttribute('aria-labelledby', painel.previousElementSibling.querySelector('h2').id);
+            painel.appendChild(resumo);
+        }
+        const disponivel = typeof Chart !== 'undefined';
+        canvas.parentElement.hidden = !disponivel;
+        canvas.setAttribute('aria-hidden', 'true');
+        resumo.classList.toggle('sr-only', disponivel);
+        const lista = document.createElement('ul');
+        config.data.labels.forEach((label, i) => {
+            const item = document.createElement('li');
+            item.textContent = `${label}: ${config.data.datasets[0].data[i]}`;
+            lista.appendChild(item);
+        });
+        if (lista.childElementCount) resumo.replaceChildren(lista);
+        else resumo.textContent = 'Nenhum dado para exibir.';
+        if (disponivel) {
+            Chart.getChart(canvas)?.destroy();
+            new Chart(canvas, config);
+        }
+    },
+
     // ============ CHARTS ============
     renderizarGraficoTopFerramentas(topFerramentas) {
         const container = document.getElementById('bi-chart-top-ferramentas');
-        if (!container || typeof Chart === 'undefined') return;
+        if (!container) return;
 
         const dados = topFerramentas.map(f => ({
             nome: f.nome.slice(0, 18) + (f.nome.length > 18 ? '…' : ''),
@@ -84,15 +107,10 @@ window.DashboardBI = {
         const ctx = document.getElementById('bi-ctx-top-ferramentas');
         if (!ctx) return;
 
-        // Destroy previous instance
-        if (_biChartInstance) {
-            _biChartInstance.destroy();
-        }
-
         const style = getComputedStyle(document.documentElement);
         const primary = style.getPropertyValue('--primary').trim() || '#004080';
 
-        _biChartInstance = new Chart(ctx, {
+        this.renderizarGrafico(ctx, {
             type: 'bar',
             data: {
                 labels: dados.map(d => d.nome),
@@ -118,7 +136,7 @@ window.DashboardBI = {
 
     renderizarGraficoUsoPorCategoria(uso) {
         const container = document.getElementById('bi-chart-uso-categoria');
-        if (!container || typeof Chart === 'undefined') return;
+        if (!container) return;
 
         const ctx = document.getElementById('bi-ctx-uso-categoria');
         if (!ctx) return;
@@ -127,7 +145,7 @@ window.DashboardBI = {
             '#004080', '#0059b3', '#3B82F6', '#60A5FA', '#7C3AED', '#D97706', '#1E7E34', '#059669',
         ];
 
-        new Chart(ctx, {
+        this.renderizarGrafico(ctx, {
             type: 'doughnut',
             data: {
                 labels: uso.map(u => u.categoria),
@@ -148,7 +166,7 @@ window.DashboardBI = {
 
     renderizarGraficoTendencia(tendencia) {
         const container = document.getElementById('bi-chart-tendencia-30dias');
-        if (!container || typeof Chart === 'undefined') return;
+        if (!container) return;
 
         const ctx = document.getElementById('bi-ctx-tendencia-30dias');
         if (!ctx) return;
@@ -156,7 +174,7 @@ window.DashboardBI = {
         const style = getComputedStyle(document.documentElement);
         const primary = style.getPropertyValue('--primary').trim() || '#004080';
 
-        new Chart(ctx, {
+        this.renderizarGrafico(ctx, {
             type: 'line',
             data: {
                 labels: tendencia.map(t => t.data.slice(5)), // MM-DD
@@ -190,24 +208,19 @@ window.DashboardBI = {
         if (!container) return;
 
         const maxValue = Math.max(...horas, 1);
-        // Nomes dos períodos para contexto no tooltip
-        const periodos = ['Madrugada','Madrugada','Madrugada','Madrugada','Madrugada','Madrugada',
-                          'Manhã','Manhã','Manhã','Manhã','Manhã','Manhã',
-                          'Tarde','Tarde','Tarde','Tarde','Tarde','Tarde',
-                          'Noite','Noite','Noite','Noite','Noite','Noite'];
-
         const html = horas.map((count, hora) => {
-            const intensidade = count / maxValue;
-            // Gradiente: azul claro → azul escuro conforme intensidade
-            const bg = `rgba(0, 64, 128, ${0.08 + intensidade * 0.85})`;
-            const label = `${String(hora).padStart(2,'0')}:00 — ${count} mov. (${periodos[hora]})`;
+            const intensidade = Math.round(count / maxValue * 100);
+            const horario = String(hora).padStart(2, '0');
+            const label = `${horario}:00, ${count} ${count === 1 ? 'movimento' : 'movimentos'}`;
             return `
-                <div class="heatmap-cell" style="background:${bg}" data-label="${label}" title="${label}">
-                    <span>${String(hora).padStart(2,'0')}h</span>
-                </div>`;
+                <li class="heatmap-cell" style="--intensidade:${intensidade}%">
+                    <span class="sr-only">${label}</span>
+                    <span aria-hidden="true">${horario}h</span>
+                    <strong aria-hidden="true">${count}</strong>
+                </li>`;
         }).join('');
 
-        container.innerHTML = `<div class="heatmap-container">${html}</div>`;
+        container.innerHTML = `<ul class="heatmap-container" role="list" aria-labelledby="bi-horas-title">${html}</ul>`;
     },
 
     // ============ TABLES ============
@@ -220,14 +233,22 @@ window.DashboardBI = {
             return;
         }
 
-        tbody.innerHTML = fornecedores.slice(0, 10).map(f => `
-            <tr style="cursor: pointer; transition: background 0.2s;">
-                <td style="font-weight: 600;">${f.nome || 'Sem fornecedor'}</td>
-                <td style="text-align: center;">${f.quantidade_ferramentas}</td>
-                <td style="text-align: right;">R$ ${(f.valor_total / 1000).toFixed(1)}K</td>
-                <td style="text-align: center; color: var(--text-muted); font-size: 12px;">${f.estoque_medio.toFixed(0)} méd</td>
-            </tr>
-        `).join('');
+        const linhas = fornecedores.slice(0, 10).map(f => {
+            const linha = document.createElement('tr');
+            linha.style.cssText = 'cursor: pointer; transition: background 0.2s;';
+            linha.innerHTML = `
+                <td style="font-weight: 600;"></td>
+                <td style="text-align: center;"></td>
+                <td style="text-align: right;"></td>
+                <td style="text-align: center; color: var(--text-muted); font-size: 12px;"></td>`;
+            const [nome, quantidade, valor, estoque] = linha.cells;
+            nome.textContent = f.nome || 'Sem fornecedor';
+            quantidade.textContent = f.quantidade_ferramentas;
+            valor.textContent = `R$ ${(f.valor_total / 1000).toFixed(1)}K`;
+            estoque.textContent = `${f.estoque_medio.toFixed(0)} méd`;
+            return linha;
+        });
+        tbody.replaceChildren(...linhas);
     },
 
     renderizarTabelaMaquinas(maquinas) {
@@ -239,12 +260,14 @@ window.DashboardBI = {
             return;
         }
 
-        tbody.innerHTML = maquinas.map(m => `
-            <tr>
-                <td>${m.maquina}</td>
-                <td style="text-align: right; font-weight: 600;">${m.quantidade}</td>
-            </tr>
-        `).join('');
+        const linhas = maquinas.map(m => {
+            const linha = document.createElement('tr');
+            linha.innerHTML = '<td></td><td style="text-align: right; font-weight: 600;"></td>';
+            linha.cells[0].textContent = m.maquina;
+            linha.cells[1].textContent = m.quantidade;
+            return linha;
+        });
+        tbody.replaceChildren(...linhas);
     },
 
     renderizarAnaliseCustos(custos) {
@@ -258,38 +281,46 @@ window.DashboardBI = {
                 <div style="font-size:12px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px">
                     Top 5 Ferramentas por Custo Unitário
                 </div>
-                <ul class="bi-ranking-list">
-                    ${custos.ferramentas_mais_caras.map((f, i) => `
-                        <li>
-                            <span class="bi-rank-num ${medalhas[i] || ''}">${i + 1}</span>
-                            <span style="flex:1;font-weight:600">${f.nome.slice(0,30)}${f.nome.length>30?'…':''}</span>
-                            <span style="font-size:12px;font-weight:700;color:var(--primary)">
-                                R$ ${Number(f.custo_unitario).toLocaleString('pt-BR',{minimumFractionDigits:2})}
-                            </span>
-                            <span style="font-size:10px;color:var(--text-muted);min-width:36px;text-align:right">${f.codigo}</span>
-                        </li>
-                    `).join('')}
-                </ul>
+                <ul class="bi-ranking-list"></ul>
             </div>` : '';
 
         const html = `
             <div class="analise-custos-grid">
                 <div class="analise-card">
                     <div class="label">Valor Total do Estoque</div>
-                    <div class="valor">${custos.valor_total_estoque.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</div>
+                    <div class="valor"></div>
                 </div>
                 <div class="analise-card">
                     <div class="label">Custo Médio por Item</div>
-                    <div class="valor">${(custos.custo_medio).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</div>
+                    <div class="valor"></div>
                 </div>
                 <div class="analise-card">
                     <div class="label">Total de Ferramentas</div>
-                    <div class="valor">${custos.quantidade_ferramentas}</div>
+                    <div class="valor"></div>
                 </div>
             </div>
             ${rankingHtml}`;
 
         container.innerHTML = html;
+        const [total, medio, quantidade] = container.querySelectorAll('.analise-card .valor');
+        const moeda = { style: 'currency', currency: 'BRL' };
+        total.textContent = custos.valor_total_estoque.toLocaleString('pt-BR', moeda);
+        medio.textContent = custos.custo_medio.toLocaleString('pt-BR', moeda);
+        quantidade.textContent = custos.quantidade_ferramentas;
+        const ranking = container.querySelector('.bi-ranking-list');
+        custos.ferramentas_mais_caras.forEach((f, i) => {
+            const item = document.createElement('li');
+            item.innerHTML = `
+                <span class="bi-rank-num ${medalhas[i] || ''}">${i + 1}</span>
+                <span style="flex:1;font-weight:600"></span>
+                <span style="font-size:12px;font-weight:700;color:var(--primary)"></span>
+                <span style="font-size:10px;color:var(--text-muted);min-width:36px;text-align:right"></span>`;
+            const [, nome, valor, codigo] = item.children;
+            nome.textContent = f.nome.length > 30 ? `${f.nome.slice(0, 30)}…` : f.nome;
+            valor.textContent = `R$ ${Number(f.custo_unitario).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`;
+            codigo.textContent = f.codigo;
+            ranking.appendChild(item);
+        });
     },
 
     registrarEventos() {
@@ -305,24 +336,22 @@ window.DashboardBI = {
 
         try {
             const { top_ferramentas, qualidade_fornecedor } = this.estado.metricas;
-            let csv = 'Top Ferramentas\n';
-            csv += 'Código,Nome,Categoria,Quantidade Movida,Valor Total\n';
-            top_ferramentas.forEach(f => {
-                csv += `"${f.codigo}","${f.nome}","${f.categoria}",${f.quantidade_movida},"R$ ${f.valor_total.toFixed(2)}"\n`;
-            });
-            csv += '\n\nFornecedores\n';
-            csv += 'Fornecedor,Ferramentas,Valor Total,Estoque Médio\n';
-            qualidade_fornecedor.forEach(f => {
-                csv += `"${f.nome}",${f.quantidade_ferramentas},"R$ ${f.valor_total.toFixed(2)}",${f.estoque_medio.toFixed(0)}\n`;
-            });
-
+            const linhas = [
+                ['Top Ferramentas'],
+                ['Código', 'Nome', 'Categoria', 'Quantidade Movida', 'Valor Total'],
+                ...top_ferramentas.map(f => [
+                    f.codigo, f.nome, f.categoria, f.quantidade_movida, `R$ ${f.valor_total.toFixed(2)}`,
+                ]),
+                [],
+                ['Fornecedores'],
+                ['Fornecedor', 'Ferramentas', 'Valor Total', 'Estoque Médio'],
+                ...qualidade_fornecedor.map(f => [
+                    f.nome, f.quantidade_ferramentas, `R$ ${f.valor_total.toFixed(2)}`, f.estoque_medio.toFixed(0),
+                ]),
+            ];
+            const csv = '\uFEFF' + linhas.map(linha => linha.map(celulaCSV).join(',')).join('\r\n');
             const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-            const link = document.createElement('a');
-            link.href = URL.createObjectURL(blob);
-            link.download = `yamaguchi_bi_${new Date().toISOString().split('T')[0]}.csv`;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
+            baixarArquivo(blob, `yamaguchi_bi_${dataLocalISO()}.csv`);
 
             mostrarToast('Relatório exportado em CSV!', 'success');
         } catch (err) {
