@@ -190,8 +190,7 @@ window.Ferramentas = {
             editar.setAttribute('aria-label', `Editar ${f.codigo}`);
             excluir.setAttribute('aria-label', `Excluir ${f.codigo}`);
             editar.disabled = !Acesso.podeGravar();
-            excluir.hidden = Acesso.sessao()?.papel !== 'admin';
-            excluir.disabled = !Acesso.podeGravar(true);
+            excluir.disabled = !Acesso.podeGravar();
             editar.addEventListener('click', () => this.abrirModal(f.id));
             excluir.addEventListener('click', () => this.excluir(f));
             return linha;
@@ -243,9 +242,6 @@ window.Ferramentas = {
                     document.getElementById(campoId).value = original[campo] ?? '';
                 }
             }
-            const saldo = document.getElementById('fer-qtd-atual');
-            saldo.readOnly = !Acesso.podeGravar(true);
-            if (saldo.readOnly && !original) saldo.value = '0';
             _dadosOriginaisModal = lerFormularioFerramenta();
             overlay.showModal();
         } catch (err) {
@@ -342,7 +338,7 @@ window.Ferramentas = {
 
     /** Solicita confirmação e exclui a ferramenta (com verificação de integridade referencial) */
     async excluir(ferramenta) {
-        if (!Acesso.podeGravar(true)) return;
+        if (!Acesso.podeGravar()) return;
         const sessao = Acesso.sessao();
         if (_confirmandoExclusao) return;
         _confirmandoExclusao = true;

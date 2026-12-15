@@ -103,7 +103,7 @@ function limparListenersDaPagina(pageId) {
  * @param {string} pagina - ID da página: 'dashboard' | 'ferramentas' | 'movimentos' | 'relatorios'
  */
 function navegarPara(pagina) {
-    if (!Acesso.sessao()) return;
+    if (Acesso.sessao()?.papel !== 'encarregado') return;
     // Limpa listeners da página anterior
     limparListenersDaPagina(App.paginaAtual);
 
@@ -146,7 +146,7 @@ function iniciarCarregamento(pagina) {
 }
 
 function recarregarPagina() {
-    if (!Acesso.sessao()) return;
+    if (Acesso.sessao()?.papel !== 'encarregado') return;
     const loaders = {
         dashboard:   () => Dashboard.carregar(),
         ferramentas: () => Ferramentas.carregar(),
@@ -174,7 +174,7 @@ let versaoIndicadores = 0;
 
 async function atualizarInventarioVisivel() {
     const sessao = Acesso.sessao();
-    if (!sessao) return;
+    if (sessao?.papel !== 'encarregado') return;
     const versao = ++versaoIndicadores;
     await recarregarPagina();
     if (App.paginaAtual === 'dashboard' || sessao !== Acesso.sessao()) return;
@@ -720,6 +720,22 @@ async function inicializar() {
                 });
             }
         });
+    });
+    const demonstracao = document.getElementById('btn-demonstracao');
+    demonstracao.addEventListener('click', async () => {
+        if (!Acesso.podeGravar() || demonstracao.disabled) return;
+        const sessao = Acesso.sessao();
+        demonstracao.disabled = true;
+        try {
+            const carregou = await inicializarDados();
+            if (sessao !== Acesso.sessao()) return;
+            mostrarToast(carregou ? 'Dados de demonstração carregados.' : 'Use uma base nova para carregar a demonstração.', carregou ? 'success' : 'warning');
+            if (carregou) await inventarioAlterado();
+        } catch (err) {
+            if (sessao === Acesso.sessao()) mostrarToast(err.message, 'error');
+        } finally {
+            demonstracao.disabled = false;
+        }
     });
     await TelaAcesso.iniciar();
 }

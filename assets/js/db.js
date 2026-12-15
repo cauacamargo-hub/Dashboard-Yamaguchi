@@ -12,7 +12,7 @@
 
 const DB_NAME = 'YamaguchiDB';
 // Faz as versões anteriores fecharem a conexão antes de aplicar as regras do piloto.
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const CHAVE_REVISAO = 'revisaoInventario';
 const VERSAO_BACKUP = '1.0';
 
@@ -129,7 +129,7 @@ async function executarTransacao(stores, modo, executar) {
 }
 
 /** Serializa autorização, revisão e alteração do inventário na mesma transação. */
-function gravarInventario(stores, admin, operacao, revisaoEsperada) {
+function gravarInventario(stores, operacao, revisaoEsperada) {
     const sessao = Acesso.sessao();
     return executarTransacao([...stores, 'configuracoes'], 'readwrite', (tx, resultado, executar) => {
         const config = tx.objectStore('configuracoes');
@@ -138,7 +138,7 @@ function gravarInventario(stores, admin, operacao, revisaoEsperada) {
         revisao.onsuccess = () => executar(() => {
             const controle = acesso.result;
             const horarioAnterior = controle?.ultimoHorarioVisto;
-            const erro = Acesso.erroGravacao(controle, sessao, admin);
+            const erro = Acesso.erroGravacao(controle, sessao);
             if (controle?.ultimoHorarioVisto !== horarioAnterior) config.put(controle, Acesso.CHAVE);
             if (erro) {
                 // Mantém a observação do relógio mesmo quando a operação é recusada.
@@ -173,7 +173,7 @@ function obterFerramenta(id) {
 
 function adicionarFerramenta(ferramenta) {
     validarSaldos(ferramenta);
-    return gravarInventario(['ferramentas'], ferramenta.qtd_atual !== 0, (tx, resultado) => {
+    return gravarInventario(['ferramentas'], (tx, resultado) => {
         const request = tx.objectStore('ferramentas').add({
             ...ferramenta, data_cadastro: new Date().toISOString(),
         });
@@ -189,7 +189,7 @@ function validarSaldos({ qtd_atual, qtd_minima }) {
 
 /** Aplica os campos editados à versão atual do registro. */
 function atualizarFerramenta(original, alteracoes) {
-    return gravarInventario(['ferramentas'], Object.hasOwn(alteracoes, 'qtd_atual'), (tx, resultado, executar) => {
+    return gravarInventario(['ferramentas'], (tx, resultado, executar) => {
         const store = tx.objectStore('ferramentas');
         const request = store.get(original.id);
         request.onsuccess = () => executar(() => {
@@ -213,7 +213,7 @@ function verificarIdentidadeFerramenta(atual, original) {
 }
 
 function excluirFerramenta(original, historicoConfirmado) {
-    return gravarInventario(['ferramentas', 'movimentos'], true, (tx, resultado, executar) => {
+    return gravarInventario(['ferramentas', 'movimentos'], (tx, resultado, executar) => {
         const store = tx.objectStore('ferramentas');
         const ferramenta = store.get(original.id);
         const historico = tx.objectStore('movimentos').index('ferramenta_id').getAll(original.id);
@@ -322,7 +322,7 @@ function registrarMovimentoNosStores(ferramentas, movimentos, ferramenta, movime
 /** Registra o movimento e atualiza o estoque na mesma transação. */
 function adicionarMovimento(dados, { ferramentaOriginal, ultimoMovimentoId } = {}) {
     const movimento = prepararMovimento(dados);
-    return gravarInventario(['movimentos', 'ferramentas'], false, (tx, resultado, executar) => {
+    return gravarInventario(['movimentos', 'ferramentas'], (tx, resultado, executar) => {
         const ferramentas = tx.objectStore('ferramentas');
         const movimentos = tx.objectStore('movimentos');
         const ferramenta = ferramentas.get(movimento.ferramenta_id);
@@ -490,7 +490,7 @@ function validarBackup(dados) {
 async function importarDados(dados, { revisao, copiaConfirmada = false } = {}) {
     const { idParaReservar, movimentosSemFerramenta } = validarBackup(dados);
     if (!Number.isSafeInteger(revisao) || revisao < 0) throw new Error('Confira a revisão atual antes de restaurar.');
-    return gravarInventario(['ferramentas', 'movimentos', 'bi_cache'], true, (tx, resultado, executar) => {
+    return gravarInventario(['ferramentas', 'movimentos', 'bi_cache'], (tx, resultado, executar) => {
         const ferramentas = tx.objectStore('ferramentas');
         const movimentos = tx.objectStore('movimentos');
         const totalFerramentas = ferramentas.count();
@@ -517,7 +517,7 @@ async function importarDados(dados, { revisao, copiaConfirmada = false } = {}) {
 
 /** Semeia somente um inventário novo, em uma transação compartilhada entre abas. */
 function inicializarInventario(demoFerramentas, demoMovimentos) {
-    return gravarInventario(['ferramentas', 'movimentos'], true, (tx, resultado, executar) => {
+    return gravarInventario(['ferramentas', 'movimentos'], (tx, resultado, executar) => {
         const ferramentas = tx.objectStore('ferramentas');
         const movimentos = tx.objectStore('movimentos');
         const configuracoes = tx.objectStore('configuracoes');

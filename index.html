@@ -39,19 +39,22 @@
           <label class="form-label" for="acesso-codigo">Código de recuperação</label>
           <input class="form-control" id="acesso-codigo" type="password" autocomplete="off" maxlength="128"/>
         </div>
-        <div class="form-group">
+        <div class="form-group" id="acesso-grupo-senha">
           <label class="form-label" for="acesso-senha" id="acesso-rotulo-senha">Senha</label>
           <input class="form-control" id="acesso-senha" type="password" autocomplete="current-password" required maxlength="128"/>
-        </div>
-        <div class="form-group" id="acesso-grupo-encarregado" hidden>
-          <label class="form-label" for="acesso-senha-encarregado">Senha do encarregado</label>
-          <input class="form-control" id="acesso-senha-encarregado" type="password" autocomplete="new-password" maxlength="128"/>
         </div>
         <div class="form-actions">
           <button class="btn btn-primary" id="acesso-enviar">Entrar</button>
           <button type="button" class="btn btn-ghost" id="acesso-alternar">Recuperar senha de administrador</button>
         </div>
       </form>
+      <div id="acesso-gestao" hidden>
+        <p id="acesso-prazo-admin" role="status"></p>
+        <div class="form-actions">
+          <button class="btn btn-primary" id="acesso-gerenciar" type="button">Administrar prazo e senhas</button>
+          <button class="btn btn-ghost" id="acesso-sair-admin" type="button">Sair</button>
+        </div>
+      </div>
       <div id="acesso-guardar-codigo" hidden>
         <p>Guarde este código de recuperação fora do computador. Ele permite redefinir a senha de administrador.</p>
         <p><code id="acesso-codigo-gerado"></code></p>
@@ -124,7 +127,6 @@
     <div class="topbar-right">
       <span class="topbar-date" id="topbar-date"></span>
       <span class="topbar-date" id="acesso-status" role="status"></span>
-      <button class="btn btn-ghost btn-sm" id="acesso-gerenciar" type="button" hidden>Administrar</button>
       <button class="btn btn-ghost btn-sm" id="acesso-bloquear" type="button">Bloquear</button>
       <button class="btn-theme-toggle" id="btn-theme-toggle" title="Modo escuro" aria-label="Modo escuro">
         <svg aria-hidden="true" id="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
@@ -137,6 +139,7 @@
 
     <!-- ===== PÁGINA: DASHBOARD ===== -->
     <div class="page active" id="page-dashboard">
+      <button class="btn btn-ghost btn-sm" id="btn-demonstracao" type="button" hidden>Carregar demonstração</button>
       <div class="kpi-grid">
         <div class="kpi-card" style="--kpi-accent:var(--primary);--kpi-accent-bg:var(--primary-light)">
           <div class="kpi-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></div>
@@ -616,16 +619,10 @@
       <div class="form-group">
         <label class="form-label" for="acesso-admin-acao">Ação</label>
         <select class="form-control" id="acesso-admin-acao">
-          <option value="renovar">Iniciar novo período de 30 dias</option>
-          <option value="senha">Alterar senha</option>
+          <option value="renovar">Ativar ou renovar 30 dias do encarregado</option>
+          <option value="encerrar">Encerrar acesso do encarregado</option>
+          <option value="senha">Alterar senha do administrador</option>
           <option value="relogio">Confirmar que o relógio foi corrigido</option>
-          <option value="demo">Carregar demonstração em base nova</option>
-        </select>
-      </div>
-      <div class="form-group" id="acesso-admin-grupo-perfil">
-        <label class="form-label" for="acesso-admin-perfil">Perfil</label>
-        <select class="form-control" id="acesso-admin-perfil">
-          <option value="encarregado">Encarregado</option><option value="admin">Administrador</option>
         </select>
       </div>
       <div class="form-group">

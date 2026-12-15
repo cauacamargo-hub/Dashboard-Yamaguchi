@@ -24,6 +24,7 @@ window.Dashboard = {
             const { ferramentas, movimentos } = await DB.lerInventario();
             if (!vigente()) return;
             atualizarBadgeSidebar(ferramentas);
+            TelaAcesso.exibirDemonstracao(!ferramentas.length && !movimentos.length);
 
             this.renderizarKPIs(ferramentas, movimentos);
             this.renderizarAlertas(ferramentas);

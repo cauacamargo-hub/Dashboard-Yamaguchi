@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
-import { entrarComoAdmin } from './chromium-driver.mjs';
+import { entrarComoEncarregado } from './chromium-driver.mjs';
 
 const playwrightPath = process.argv[2];
 if (!playwrightPath) throw new Error('Informe o caminho do pacote node_modules/playwright.');
@@ -29,7 +29,7 @@ try {
     };
 
     await pagina.goto(new URL('../index.html', import.meta.url).href);
-    await entrarComoAdmin(expressao => pagina.evaluate(expressao), { demo: true });
+    await entrarComoEncarregado(expressao => pagina.evaluate(expressao), { demo: true });
     await pagina.waitForFunction(() => document.getElementById('kpi-total').textContent === '9');
     assert.equal(await pagina.evaluate(() => navigator.onLine), false);
     assert.equal(await pagina.evaluate(() => Chart.version), '4.4.0');
@@ -100,7 +100,7 @@ try {
     await pagina.locator('#confirm-btn').click();
     await pagina.waitForFunction(() => !document.getElementById('btn-importar-json').disabled);
     await pagina.reload();
-    await entrarComoAdmin(expressao => pagina.evaluate(expressao));
+    await entrarComoEncarregado(expressao => pagina.evaluate(expressao));
     await pagina.waitForFunction(() => document.getElementById('kpi-total').textContent === '0');
     assert.equal(await pagina.evaluate(() => DB.listarMovimentos().then(ms => ms.length)), 0);
     assert.deepEqual(erros, []);

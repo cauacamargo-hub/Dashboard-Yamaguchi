@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { connect, entrarComoAdmin, until } from './chromium-driver.mjs';
+import { connect, entrarComoEncarregado, entrarPerfil, until } from './chromium-driver.mjs';
 
 const executable = process.argv[2];
 if (!executable) throw new Error('Pass the path to Chrome or Edge as the first argument.');
@@ -118,7 +118,7 @@ try {
             return true;
         }, `navigation to ${url}`);
         await waitFor(`location.href === ${JSON.stringify(url)} && document.readyState === 'complete'`, 'documento carregado');
-        const codigo = await entrarComoAdmin(run, { demo: total === 9 });
+        const codigo = await entrarComoEncarregado(run, { demo: total === 9 });
         try {
             await waitFor(`location.href === ${JSON.stringify(url)} &&
                 document.querySelector('#kpi-total')?.textContent === '${total}'`, url);
@@ -140,7 +140,7 @@ try {
     const recarregarComLogin = async () => {
         await call('Page.reload');
         await waitFor('document.body?.hasAttribute("data-painel-bloqueado")', 'sessão bloqueada após recarga');
-        await entrarComoAdmin(run);
+        await entrarComoEncarregado(run);
     };
 
     async function testarPiloto() {
@@ -153,23 +153,15 @@ try {
         clients.push(operador);
         const op = operador.evaluate;
         await operador.call('Page.navigate', { url });
-        const entrar = async senha => {
-            await until(() => op('document.getElementById("acesso-form")?.hidden === false').catch(() => false), 'tela do encarregado');
-            await op(`(() => {
-                document.getElementById('acesso-perfil').value = 'encarregado';
-                document.getElementById('acesso-senha').value = ${JSON.stringify(senha)};
-                document.getElementById('acesso-form').requestSubmit();
-            })()`);
-            await until(() => op('Acesso.sessao()?.papel === "encarregado"'), 'login do encarregado');
-        };
-        await entrar('Encarregado QA 2026');
+        await entrarPerfil(op, 'encarregado');
+        assert.equal(await op('document.getElementById("acesso-senha").disabled'), true);
         const fim = await op('Acesso.resumo().expiraEm');
         const id = await op('DB.adicionarFerramenta({ ...DEMO_FERRAMENTAS[0], qtd_atual: 0 })');
         const mover = tipo => `DB.adicionarMovimento({ ferramenta_id: ${id}, tipo: '${tipo}', quantidade: 1, responsavel: 'QA' })`;
-        await assert.rejects(op('DB.adicionarFerramenta(DEMO_FERRAMENTAS[1])'), /administrador/);
-        await assert.rejects(op(`DB.obterFerramenta(${id}).then(f => DB.atualizarFerramenta(f, { qtd_atual: 5 }))`), /administrador/);
-        await assert.rejects(op(`DB.obterFerramenta(${id}).then(f => DB.excluirFerramenta(f, true))`), /administrador/);
-        await assert.rejects(op('DB.prepararRestauracao().then(({ backup, revisao }) => DB.importarDados(backup, { revisao, copiaConfirmada: true }))'), /administrador/);
+        const outroId = await op('DB.adicionarFerramenta(DEMO_FERRAMENTAS[1])');
+        await op(`DB.obterFerramenta(${outroId}).then(f => DB.excluirFerramenta(f, false))`);
+        assert.equal(await op(`DB.obterFerramenta(${outroId}).then(f => f === undefined)`), true);
+        await assert.rejects(op(`Acesso.administrar('renovar', 'Administrador QA 2026')`), /administrador/);
         await op(`DB.obterFerramenta(${id}).then(f => DB.atualizarFerramenta(f, { nome: 'Ferramenta do piloto' }))`);
         await op(mover('entrada'));
         await op(mover('saida'));
@@ -220,29 +212,31 @@ try {
             return nomes.some(n => n.startsWith('yamaguchi_historico_') && n.endsWith('.csv')) &&
                 nomes.some(n => n.startsWith('yamaguchi_backup_') && n.endsWith('.json'));
         }, 'CSV e JSON do perfil vencido');
-        await run(`window.horaOriginal = Date.now; Date.now = () => ${fim + 86_400_000}`);
-        await run('TelaAcesso.reavaliar()');
-        assert.equal(await run('Acesso.resumo().estado'), 'expirado');
-        await assert.rejects(run('DB.prepararRestauracao().then(({ backup, revisao }) => DB.importarDados(backup, { revisao, copiaConfirmada: true }))'), /somente leitura/);
-        await run('Date.now = horaOriginal');
-        await op('Date.now = horaOriginal');
-        await run(`Acesso.administrar('relogio', 'admin', 'Administrador QA 2026')`);
-        assert.equal(await run('Acesso.resumo().estado'), 'ativo');
-        await run(`Acesso.administrar('senha', 'encarregado', 'Administrador QA 2026', 'Nova senha encarregado QA')`);
-        await assert.rejects(op(mover('entrada')), /sessão mudou/);
+        await assert.rejects(op('DB.prepararRestauracao().then(({ backup, revisao }) => DB.importarDados(backup, { revisao, copiaConfirmada: true }))'), /somente leitura/);
+        await click('#acesso-bloquear');
+        await entrarPerfil(run, 'admin', 'Administrador QA 2026');
+        assert.equal(await run('document.querySelector("main").checkVisibility()'), false);
+        await assert.rejects(run('DB.adicionarFerramenta(DEMO_FERRAMENTAS[1])'), /operado pelo encarregado/);
+        await run(`Acesso.administrar('encerrar', 'Administrador QA 2026')`);
         await op('TelaAcesso.reavaliar()');
-        assert.equal(await op('document.body.hasAttribute("data-painel-bloqueado")'), true);
-        await entrar('Nova senha encarregado QA');
+        assert.equal(await op('Acesso.resumo().estado'), 'bloqueado');
+        await assert.rejects(op(mover('entrada')), /somente leitura/);
+        await op('Date.now = horaOriginal');
+        await run(`Acesso.administrar('relogio', 'Administrador QA 2026')`);
         assert.equal(await op('Acesso.resumo().expiraEm'), fim);
-        await run(`Acesso.administrar('renovar', 'encarregado', 'Administrador QA 2026')`);
+        assert.equal(await op('Acesso.resumo().estado'), 'bloqueado');
+        await run(`Acesso.administrar('renovar', 'Administrador QA 2026')`);
         await op('TelaAcesso.reavaliar()');
         assert.ok(await op('Acesso.resumo().expiraEm') >= fim);
         assert.equal(await op('Acesso.resumo().estado'), 'ativo');
+        await op(mover('entrada'));
         await operador.call('Page.reload');
         await until(() => op('document.body?.hasAttribute("data-painel-bloqueado")').catch(() => false), 'reload bloqueia sessão');
         await until(() => op('typeof Acesso !== "undefined" && Acesso.sessao() === null').catch(() => false), 'sessão somente em memória');
-        const prazoAdmin = await run('Acesso.resumo().expiraEm');
-        await click('#acesso-bloquear');
+        await run(`Acesso.administrar('senha', 'Administrador QA 2026', 'Nova senha administrativa QA')`);
+        await assert.rejects(run(`Acesso.entrar('admin', 'Administrador QA 2026')`), /senha inválidos/);
+        const prazoOperacao = await run('Acesso.resumo().expiraEm');
+        await click('#acesso-sair-admin');
         await run(`(() => {
             document.getElementById('acesso-alternar').click();
             document.getElementById('acesso-codigo').value = ${JSON.stringify(codigo)};
@@ -250,16 +244,38 @@ try {
             document.getElementById('acesso-form').requestSubmit();
         })()`);
         await waitFor('document.getElementById("acesso-grupo-codigo").hidden', 'recuperação da senha do administrador');
-        await run(`(() => {
-            document.getElementById('acesso-perfil').value = 'admin';
-            document.getElementById('acesso-senha').value = 'Nova senha administrador QA';
-            document.getElementById('acesso-form').requestSubmit();
-        })()`);
-        await waitFor('Acesso.sessao()?.papel === "admin"', 'login com senha recuperada');
-        assert.equal(await run('Acesso.resumo().expiraEm'), prazoAdmin);
+        await entrarPerfil(run, 'admin', 'Nova senha administrador QA');
+        assert.equal(await run('Acesso.resumo().expiraEm'), prazoOperacao);
+        // Reproduz a configuração v3 com senha antiga e prazo já vencido para o encarregado.
+        const legado = `http://localhost:${server.address().port}/`;
+        const prazoAntigo = Date.now() - 60_000;
+        await call('Page.navigate', { url: legado + 'qa-fixture' });
+        await waitFor('document.title === "QA fixture"', 'origem para atualização da versão anterior');
+        await run(`new Promise((resolve, reject) => {
+            const req = indexedDB.open('YamaguchiDB', 3);
+            req.onupgradeneeded = () => {
+                req.result.createObjectStore('configuracoes').put({
+                    ultimoHorarioVisto: ${prazoAntigo},
+                    perfis: {
+                        admin: { versaoCredencial: 1, ativadoEm: 0, expiraEm: 2592000000 },
+                        encarregado: {
+                            versaoCredencial: 2, verificador: { hash: new Uint8Array(32) },
+                            ativadoEm: ${prazoAntigo - 30 * 86_400_000}, expiraEm: ${prazoAntigo},
+                        },
+                    },
+                }, 'controleAcesso');
+            };
+            req.onerror = () => reject(req.error);
+            req.onsuccess = () => { req.result.close(); resolve(); };
+        })`);
+        await navigate(legado, 0);
+        assert.equal(await run('abrirBanco().then(db => db.version)'), 4);
+        assert.equal(await run('Acesso.resumo().expiraEm'), prazoAntigo);
+        assert.equal(await run('Acesso.resumo().estado'), 'expirado');
+        await assert.rejects(run('DB.adicionarFerramenta(DEMO_FERRAMENTAS[0])'), /somente leitura/);
         assert.deepEqual(operador.exceptions, []);
         assert.deepEqual(client.exceptions, []);
-        console.log('PASS piloto: perfis, estoque, restauração concorrente, relógio, vencimento, exportações, senha, renovação e bloqueio');
+        console.log('PASS piloto: estoque, restauração concorrente, relógio, vencimento, exportações, recuperação, renovação e migração');
     }
 
     async function testarAcessibilidade() {
@@ -626,7 +642,7 @@ try {
             };
         })`);
         await navigate(migra, 1);
-        assert.equal(await run('abrirBanco().then(db => db.version)'), 3);
+        assert.equal(await run('abrirBanco().then(db => db.version)'), 4);
         assert.deepEqual(await run('DB.obterFerramenta(11)'), legado);
         assert.deepEqual(await run('DB.listarMovimentos()'), [registro]);
         await click('[data-page=ferramentas]');
@@ -638,14 +654,14 @@ try {
         await recarregarComLogin();
         await waitFor('document.querySelector("#kpi-total")?.textContent === "0"', 'deleted inventory stays empty');
         assert.deepEqual(await run('DB.listarMovimentos()'), [registro]);
-        console.log('PASS IndexedDB v1 to v3 upgrade, delete with immutable history and reload');
+        console.log('PASS IndexedDB v1 to v4 upgrade, delete with immutable history and reload');
 
         const otherTarget = await (await fetch(endpoint + '/json/new?about:blank', { method: 'PUT' })).json();
         const other = await connect(otherTarget);
         clients.push(other);
         await navigate(hosted, 9);
         await other.call('Page.navigate', { url: hosted });
-        await entrarComoAdmin(other.evaluate);
+        await entrarComoEncarregado(other.evaluate);
         await until(() => other.evaluate('document.querySelector("#kpi-total")?.textContent === "9"').catch(() => false), 'second tab demo');
         assert.equal(await other.evaluate('DB.listarMovimentos().then(ms => ms.length)'), 10);
         const initialAlerts = await other.evaluate('Number(document.getElementById("kpi-criticos").textContent)');

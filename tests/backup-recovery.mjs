@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { connect, entrarComoAdmin, until } from './chromium-driver.mjs';
+import { connect, entrarComoEncarregado, until } from './chromium-driver.mjs';
 
 const [navegadorOrigem, navegadorDestino] = process.argv.slice(2);
 if (!navegadorOrigem || !navegadorDestino) {
@@ -91,7 +91,7 @@ async function abrirPainel({ cliente }, total) {
         assert.equal(pagina.errorText, undefined);
         return true;
     }, 'abertura pelo arquivo local');
-    await entrarComoAdmin(cliente.evaluate, { demo: total === 9 });
+    await entrarComoEncarregado(cliente.evaluate, { demo: total === 9 });
     await esperar(cliente, `document.getElementById('kpi-total')?.textContent === '${total}'`, 'carga do painel');
     assert.equal(await cliente.evaluate('navigator.onLine'), false);
 }
@@ -283,7 +283,7 @@ try {
     assert.deepEqual(await inventario(alvo), baseAnterior);
     await alvo.call('Page.reload');
     await esperar(alvo, 'document.body?.hasAttribute("data-painel-bloqueado")', 'recarga bloqueada');
-    await entrarComoAdmin(alvo.evaluate);
+    await entrarComoEncarregado(alvo.evaluate);
     await esperar(alvo, 'document.getElementById("kpi-total")?.textContent === "9"', 'base anterior após recarregar');
     assert.deepEqual(await inventario(alvo), baseAnterior);
     console.log('PASS falha simulada após limpezas e gravações: a transação foi revertida por inteiro');

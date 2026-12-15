@@ -54,40 +54,38 @@ export async function connect(target) {
 }
 
 // Instalação e login pelas telas de produção, em perfis descartáveis de teste.
-export async function entrarComoAdmin(avaliar, { demo = false } = {}) {
-    const senha = 'Administrador QA 2026';
+export async function entrarComoEncarregado(avaliar, { demo = false } = {}) {
     let codigoRecuperacao;
     await until(() => avaliar(`Boolean(document.querySelector('#acesso-opcoes:not([hidden]), #acesso-form:not([hidden])'))`).catch(() => false), 'tela de acesso');
     if (await avaliar('!document.getElementById("acesso-opcoes").hidden')) {
         await avaliar(`(() => {
             document.getElementById('acesso-configurar').click();
-            document.getElementById('acesso-senha').value = ${JSON.stringify(senha)};
-            document.getElementById('acesso-senha-encarregado').value = 'Encarregado QA 2026';
+            document.getElementById('acesso-senha').value = 'Administrador QA 2026';
             document.getElementById('acesso-form').requestSubmit();
         })()`);
         await until(() => avaliar('!document.getElementById("acesso-guardar-codigo").hidden'), 'código de recuperação');
         codigoRecuperacao = await avaliar('document.getElementById("acesso-codigo-gerado").textContent');
         await avaliar('document.getElementById("acesso-continuar").click()');
     }
+    await entrarPerfil(avaliar, 'encarregado');
+    if (demo && await avaliar('DB.lerInventario().then(d => !d.ferramentas.length && !d.movimentos.length)')) {
+        await until(() => avaliar('!document.getElementById("btn-demonstracao").hidden'), 'botão de demonstração');
+        await avaliar('document.getElementById("btn-demonstracao").click()');
+        await until(() => avaliar('DB.listarFerramentas().then(ferramentas => ferramentas.length === 9)'), 'carga explícita de demonstração');
+    }
+    return codigoRecuperacao;
+}
+
+export async function entrarPerfil(avaliar, papel, senha = '') {
+    await until(() => avaliar('document.getElementById("acesso-form")?.hidden === false').catch(() => false), 'tela de login');
     await avaliar(`(() => {
-        document.getElementById('acesso-perfil').value = 'admin';
+        const perfil = document.getElementById('acesso-perfil');
+        perfil.value = ${JSON.stringify(papel)};
+        perfil.dispatchEvent(new Event('change'));
         document.getElementById('acesso-senha').value = ${JSON.stringify(senha)};
         document.getElementById('acesso-form').requestSubmit();
     })()`);
-    await until(() => avaliar('!document.body.hasAttribute("data-painel-bloqueado")'), 'login de administrador');
-    if (demo && await avaliar('DB.lerInventario().then(d => !d.ferramentas.length && !d.movimentos.length)')) {
-        await avaliar(`(() => {
-            document.getElementById('acesso-gerenciar').click();
-            document.getElementById('acesso-admin-acao').value = 'demo';
-            document.getElementById('acesso-admin-acao').dispatchEvent(new Event('change'));
-            document.getElementById('acesso-admin-senha').value = ${JSON.stringify(senha)};
-            document.getElementById('acesso-admin-form').requestSubmit();
-        })()`);
-        await until(async () => {
-            const erro = await avaliar('document.getElementById("acesso-admin-erro").textContent');
-            if (erro) throw new Error(erro);
-            return avaliar('!document.getElementById("acesso-admin").open');
-        }, 'carga explícita de demonstração');
-    }
-    return codigoRecuperacao;
+    const destino = papel === 'admin' ? 'acesso-gestao' : 'acesso-entrada';
+    const oculto = papel !== 'admin';
+    await until(() => avaliar(`document.getElementById('${destino}').hidden === ${oculto}`), `login de ${papel}`);
 }

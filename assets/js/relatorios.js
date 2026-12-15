@@ -198,7 +198,7 @@ window.Relatorios = {
 
     /** Exporta o histórico filtrado como CSV */
     exportarCSV() {
-        if (!Acesso.sessao()) return;
+        if (Acesso.sessao()?.papel !== 'encarregado') return;
         if (_rel.filtrados.length === 0) {
             mostrarToast('Nenhum dado para exportar.', 'warning');
             return;
@@ -225,7 +225,7 @@ window.Relatorios = {
     /** Exporta backup completo do banco como JSON */
     async exportarJSON(arquivo = `yamaguchi_backup_${this._dataArquivo()}.json`) {
         const sessao = Acesso.sessao();
-        if (!sessao) return;
+        if (sessao?.papel !== 'encarregado') return;
         try {
             const dados = await DB.exportarDados();
             if (sessao !== Acesso.sessao()) return;
@@ -244,7 +244,7 @@ window.Relatorios = {
     /** Importa backup JSON e restaura os dados */
     async importarJSON(arquivo) {
         const sessao = Acesso.sessao();
-        if (!arquivo || !Acesso.podeGravar(true)) return;
+        if (!arquivo || !Acesso.podeGravar()) return;
         // Permite escolher novamente o mesmo arquivo, inclusive após cancelar.
         document.getElementById('input-importar').value = '';
         const botao = document.getElementById('btn-importar-json');
@@ -267,7 +267,7 @@ window.Relatorios = {
 
             DB.validarBackup(dados);
             const { revisao, backup } = await DB.prepararRestauracao();
-            if (App.paginaAtual !== 'relatorios' || sessao !== Acesso.sessao() || !Acesso.podeGravar(true)) return;
+            if (App.paginaAtual !== 'relatorios' || sessao !== Acesso.sessao() || !Acesso.podeGravar()) return;
             const existentes = backup.ferramentas.length || backup.movimentos.length;
             const resumo = `${arquivo.name} · exportado em ${formatarData(dados.exportado_em)}.` +
                 `\nArquivo: ${dados.ferramentas.length} ferramenta(s) e ${dados.movimentos.length} movimento(s).` +

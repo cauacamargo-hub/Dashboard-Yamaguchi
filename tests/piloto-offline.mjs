@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { entrarComoAdmin } from './chromium-driver.mjs';
+import { entrarComoEncarregado } from './chromium-driver.mjs';
 
 const [biblioteca, executavelOpera] = process.argv.slice(2);
 if (!biblioteca) throw new Error('Informe o caminho do Playwright e, para Opera, o executável como segundo argumento.');
@@ -35,15 +35,25 @@ try {
     }, INICIO);
 
     const el = seletor => pagina.locator(seletor);
+    const senhaAdmin = 'Administrador QA 2026';
     const relatorios = async () => {
         await el('[data-page="relatorios"]').click();
         await pagina.waitForFunction(() => /registros? encontrados?/.test(document.getElementById('rel-count').textContent));
     };
     const entrar = async (perfil, senha) => {
         await el('#acesso-perfil').selectOption(perfil);
-        await el('#acesso-senha').fill(senha);
+        if (perfil === 'admin') await el('#acesso-senha').fill(senha);
+        else assert.equal(await el('#acesso-senha').isVisible(), false);
         await el('#acesso-enviar').click();
-        await el('#acesso-entrada').waitFor({ state: 'hidden' });
+        if (perfil === 'admin') await el('#acesso-gestao').waitFor();
+        else await el('#acesso-entrada').waitFor({ state: 'hidden' });
+    };
+    const administrar = async acao => {
+        await el('#acesso-gerenciar').click();
+        await el('#acesso-admin-acao').selectOption(acao);
+        await el('#acesso-admin-senha').fill(senhaAdmin);
+        await el('#acesso-admin-enviar').click();
+        await el('#acesso-admin').waitFor({ state: 'hidden' });
     };
     const baixar = async seletor => {
         const [arquivo] = await Promise.all([pagina.waitForEvent('download'), el(seletor).click()]);
@@ -71,7 +81,7 @@ try {
     await pagina.goto(ARQUIVO);
     assert.equal(await pagina.evaluate(() => navigator.onLine), false);
     assert.equal(await pagina.evaluate(() => location.protocol), 'file:');
-    await entrarComoAdmin(expressao => pagina.evaluate(expressao));
+    await entrarComoEncarregado(expressao => pagina.evaluate(expressao));
     await pagina.waitForFunction(() => document.querySelector('#kpi-total').textContent === '0');
     assert.equal(await pagina.evaluate(() => Acesso.disponivel()), true);
     assert.equal(await pagina.evaluate(() => Acesso.resumo().expiraEm), INICIO + TRINTA_DIAS);
@@ -79,34 +89,44 @@ try {
     console.log(`${versao} · index.html offline · banco novo vazio`);
 
     const id = await pagina.evaluate(() => DB.adicionarFerramenta({ ...DEMO_FERRAMENTAS[0], codigo: 'QA-OFFLINE', qtd_atual: 4 }));
-    await el('#acesso-bloquear').click();
-    await entrar('encarregado', 'Encarregado QA 2026');
-    await gravar(id, 'saida', 2);
+    await pagina.evaluate(id => DB.obterFerramenta(id).then(f => DB.atualizarFerramenta(f, { qtd_atual: 5 })), id);
+    await gravar(id, 'saida', 3);
     await gravar(id, 'entrada', 1);
     const esperado = await pagina.evaluate(() => DB.lerInventario());
     assert.equal(esperado.ferramentas[0].qtd_atual, 3);
     assert.equal(esperado.movimentos.length, 2);
     assert.equal(await pagina.evaluate(() => Acesso.resumo().expiraEm), INICIO + TRINTA_DIAS);
+    await el('#acesso-bloquear').click();
+    await entrar('admin', senhaAdmin);
+    assert.equal(await el('main').isVisible(), false);
+    await assert.rejects(gravar(id, 'entrada', 1), /operado pelo encarregado/);
+    await administrar('encerrar');
+    await el('#acesso-sair-admin').click();
+    await entrar('encarregado');
+    assert.equal(await pagina.evaluate(() => Acesso.resumo().estado), 'bloqueado');
+    await assert.rejects(gravar(id, 'entrada', 1), /somente leitura/);
+    await el('#acesso-bloquear').click();
+    await entrar('admin', senhaAdmin);
+    await administrar('renovar');
+    await el('#acesso-sair-admin').click();
+    await entrar('encarregado');
     await pagina.evaluate(async hora => { window.horaDoPiloto = hora; await TelaAcesso.reavaliar(); }, INICIO + TRINTA_DIAS - 1);
     assert.equal(await pagina.evaluate(() => Acesso.resumo().estado), 'ativo');
     await pagina.evaluate(async hora => { window.horaDoPiloto = hora; await TelaAcesso.reavaliar(); }, INICIO + TRINTA_DIAS);
     const backup = await verificarVencimento(id, 'encarregado', esperado);
-
-    await el('#acesso-bloquear').click();
-    await entrar('admin', 'Administrador QA 2026');
-    await verificarVencimento(id, 'admin', esperado);
     await assert.rejects(pagina.evaluate(async () => {
         const { backup, revisao } = await DB.prepararRestauracao();
         return DB.importarDados(backup, { revisao, copiaConfirmada: true });
     }), /somente leitura/);
 
-    await el('#acesso-gerenciar').click();
-    await el('#acesso-admin-perfil').selectOption('admin');
-    await el('#acesso-admin-senha').fill('Administrador QA 2026');
-    await el('#acesso-admin-enviar').click();
-    await el('#acesso-admin').waitFor({ state: 'hidden' });
+    await el('#acesso-bloquear').click();
+    await entrar('admin', senhaAdmin);
+    await administrar('renovar');
+    await el('#acesso-sair-admin').click();
+    await entrar('encarregado');
     const vencimentoRenovado = INICIO + 2 * TRINTA_DIAS;
     assert.equal(await pagina.evaluate(() => Acesso.resumo().expiraEm), vencimentoRenovado);
+    await relatorios();
     await gravar(id, 'entrada', 5);
     assert.equal(await pagina.evaluate(id => DB.obterFerramenta(id).then(f => f.qtd_atual), id), 8);
     await el('#input-importar').setInputFiles({ name: backup.nome, mimeType: 'application/json', buffer: backup.conteudo });
@@ -123,13 +143,10 @@ try {
     await pagina.reload();
     assert.equal(await pagina.evaluate(() => navigator.onLine), false);
     await pagina.evaluate(hora => { window.horaDoPiloto = hora; }, INICIO + TRINTA_DIAS);
-    await entrar('admin', 'Administrador QA 2026');
+    await entrar('encarregado');
     assert.deepEqual(await pagina.evaluate(() => DB.lerInventario()), esperado);
     assert.equal(await pagina.evaluate(() => Acesso.resumo().expiraEm), vencimentoRenovado);
-    await el('#acesso-bloquear').click();
-    await entrar('encarregado', 'Encarregado QA 2026');
-    assert.equal(await pagina.evaluate(() => Acesso.resumo().estado), 'expirado');
-    assert.equal(await pagina.evaluate(() => Acesso.resumo().expiraEm), INICIO + TRINTA_DIAS);
+    assert.equal(await pagina.evaluate(() => Acesso.resumo().estado), 'ativo');
     assert.deepEqual(requisicoes, []);
     assert.deepEqual(erros, []);
     console.log('PASS JSON baixado, salvaguarda, restauração e recarga: saldo 3, dois movimentos, mesmos IDs, credenciais e prazos preservados, zero requisições HTTP(S)');

@@ -200,6 +200,8 @@ node tests/browser-smoke.mjs 'C:/Program Files (x86)/Microsoft/Edge/Application/
 
 ## Piloto offline no Firefox e no Opera One
 
+Os resultados abaixo registram a primeira versão, que aplicava prazo aos dois perfis. A regra atual aplica o prazo apenas ao encarregado e concentra a senha no administrador. O roteiro atualizado verifica encerramento, renovação e restauração pelo encarregado.
+
 Em 15/12/2026, o roteiro automatizado passou no Firefox **162.0** do Playwright e no Opera One **142.0.6098.32** (Chromium **159.0.8154.59**). O teste abriu `index.html` via `file://` em perfis descartáveis, com a conexão do contexto desativada antes da abertura. A página fez zero requisições HTTP(S).
 
 - O teste confirmou gravação ativa um milissegundo antes do limite e bloqueio no vencimento simulado. Os dois perfis consultaram o histórico e baixaram CSV e JSON `1.0` após vencer. A importação ficou oculta para ambos e a tentativa de restauração do administrador vencido foi recusada também pela camada de dados.
