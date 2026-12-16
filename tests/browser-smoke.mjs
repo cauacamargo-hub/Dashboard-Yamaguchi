@@ -571,7 +571,7 @@ try {
     }
     if (!process.argv.some(arg => ['--pilot-only', '--accessibility-only', '--industrial-only'].includes(arg))) {
         await navigate(page, 9);
-        assert.equal(await run('DB.lerInventario().then(d => d.movimentos.length)'), 10);
+        assert.equal(await run('DB.lerInventario().then(d => d.movimentos.length)'), 0);
         assert.equal(await run('DB.listarFerramentas().then(f => f.find(f => f.codigo === "INS-001").qtd_atual)'), 24);
         assert.equal(await run('Chart.version'), '4.4.0');
 
@@ -795,7 +795,7 @@ try {
         await other.call('Page.navigate', { url: hosted });
         await entrarComoEncarregado(other.evaluate);
         await until(() => other.evaluate('document.querySelector("#kpi-total")?.textContent === "9"').catch(() => false), 'second tab demo');
-        assert.equal(await other.evaluate('DB.listarMovimentos().then(ms => ms.length)'), 10);
+        assert.equal(await other.evaluate('DB.listarMovimentos().then(ms => ms.length)'), 0);
         const initialAlerts = await other.evaluate('Number(document.getElementById("kpi-criticos").textContent)');
         await run(`(async () => {
             const ferramenta = (await DB.listarFerramentas()).find(f => f.codigo === 'INS-001');

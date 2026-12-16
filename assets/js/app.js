@@ -27,22 +27,6 @@ const DEMO_FERRAMENTAS = [
 ];
 
 
-/** Movimentos fictícios para histórico inicial.
- * Referenciados por CÓDIGO da ferramenta (não índice) para ser robusto a reordenações.
- */
-const DEMO_MOVIMENTOS_OFFSET = [
-    { ferramenta_cod: 'INS-001', tipo: 'entrada', quantidade: 30, responsavel: 'João Silva',   maquina_destino: '',             observacoes: 'Compra inicial',              dias: -10 },
-    { ferramenta_cod: 'INS-001', tipo: 'saida',   quantidade: 6,  responsavel: 'Carlos Mota',  maquina_destino: 'Torno CNC #2', observacoes: '',                            dias: -8  },
-    { ferramenta_cod: 'INS-002', tipo: 'entrada', quantidade: 20, responsavel: 'João Silva',   maquina_destino: '',             observacoes: 'Compra',                      dias: -7  },
-    { ferramenta_cod: 'INS-002', tipo: 'saida',   quantidade: 15, responsavel: 'Ana Souza',    maquina_destino: 'Torno Conv #1',observacoes: '',                            dias: -4  },
-    { ferramenta_cod: 'FRE-001', tipo: 'entrada', quantidade: 5,  responsavel: 'João Silva',   maquina_destino: '',             observacoes: 'Reposição',                   dias: -6  },
-    { ferramenta_cod: 'FRE-001', tipo: 'saida',   quantidade: 3,  responsavel: 'Marcos Lima',  maquina_destino: 'Centro #1',    observacoes: 'Retorno previsto 5 dias',     dias: -2  },
-    { ferramenta_cod: 'MAC-001', tipo: 'entrada', quantidade: 6,  responsavel: 'João Silva',   maquina_destino: '',             observacoes: '',                            dias: -5  },
-    { ferramenta_cod: 'MAC-001', tipo: 'saida',   quantidade: 5,  responsavel: 'Ana Souza',    maquina_destino: 'Centro #2',    observacoes: '',                            dias: -1  },
-    { ferramenta_cod: 'BRO-001', tipo: 'entrada', quantidade: 12, responsavel: 'Carlos Mota',  maquina_destino: '',             observacoes: '',                            dias: -3  },
-    { ferramenta_cod: 'FLU-001', tipo: 'saida',   quantidade: 5,  responsavel: 'Marcos Lima',  maquina_destino: 'Torno Conv #1',observacoes: 'Reabastecimento',             dias:  0  },
-];
-
 // ============================================================
 // ESTADO GLOBAL DA APLICAÇÃO
 // ============================================================
@@ -670,24 +654,6 @@ function atualizarBadgeSidebar(ferramentas) {
 // ============================================================
 
 /** Popula o banco com dados fictícios para demonstração */
-function inicializarDados() {
-    const agora = new Date();
-    const movimentos = DEMO_MOVIMENTOS_OFFSET.map(({ dias, ...movimento }) => {
-        const data = new Date(agora);
-        data.setDate(data.getDate() + dias);
-        data.setHours(6 + Math.floor(Math.random() * 10), Math.floor(Math.random() * 60), 0, 0);
-        if (data > agora) data.setTime(agora.getTime());
-        const retorno = new Date(data);
-        retorno.setDate(retorno.getDate() + 5);
-        return {
-            ...movimento,
-            data_movimento: data.toISOString(),
-            previsao_retorno: movimento.tipo === 'saida' ? dataLocalISO(retorno) : '',
-        };
-    });
-    return DB.inicializarInventario(DEMO_FERRAMENTAS, movimentos);
-}
-
 /** Atualiza a data exibida no topbar */
 function atualizarDataTopbar() {
     const el = document.getElementById('topbar-date');
@@ -771,7 +737,7 @@ async function inicializar() {
         const sessao = Acesso.sessao();
         demonstracao.disabled = true;
         try {
-            const carregou = await inicializarDados();
+            const carregou = await DB.inicializarInventario(DEMO_FERRAMENTAS);
             if (sessao !== Acesso.sessao()) return;
             mostrarToast(carregou ? 'Dados de demonstração carregados.' : 'Use uma base nova para carregar a demonstração.', carregou ? 'success' : 'warning');
             if (carregou) await inventarioAlterado();

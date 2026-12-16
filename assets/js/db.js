@@ -603,7 +603,7 @@ async function importarDados(dados, { revisao, copiaConfirmada = false } = {}) {
 }
 
 /** Semeia somente um inventário novo, em uma transação compartilhada entre abas. */
-function inicializarInventario(demoFerramentas, demoMovimentos) {
+function inicializarInventario(demoFerramentas) {
     return gravarInventario(['ferramentas', 'movimentos'], (tx, resultado, executar) => {
         const ferramentas = tx.objectStore('ferramentas');
         const movimentos = tx.objectStore('movimentos');
@@ -622,25 +622,11 @@ function inicializarInventario(demoFerramentas, demoMovimentos) {
             configuracoes.put(true, 'inventarioInicializado');
             if (!semear) return;
 
-            const cadastros = new Map();
             const data_cadastro = new Date().toISOString();
             for (const ferramenta of demoFerramentas) {
                 validarSaldos(ferramenta);
-                const registro = { ...ferramenta, data_cadastro };
-                cadastros.set(ferramenta.codigo, { registro, request: ferramentas.add(registro) });
+                ferramentas.add({ ...ferramenta, data_cadastro });
             }
-
-            // Esta contagem é executada depois de todos os cadastros da demonstração.
-            const cadastrosConcluidos = ferramentas.count();
-            cadastrosConcluidos.onsuccess = () => executar(() => {
-                for (const { ferramenta_cod, ...dados } of demoMovimentos) {
-                    const { registro, request } = cadastros.get(ferramenta_cod);
-                    const movimento = prepararMovimento({ ...dados, ferramenta_id: request.result });
-                    movimentos.add({
-                        ...movimento, ferramenta_nome: registro.nome, ferramenta_codigo: registro.codigo,
-                    });
-                }
-            });
         });
     });
 }
