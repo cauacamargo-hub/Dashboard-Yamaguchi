@@ -396,8 +396,23 @@ try {
         assert.equal((await ax('StaticText', meiaNoite)).length, 1);
         await assertFits('Analytics');
 
-        const muitasLinhas = Array.from({ length: 31 }, (_, idx) => ({ ...backup.movimentos[0], id: idx + 1 }));
-        await restaurarDireto({ ...backup, ferramentas: [backup.ferramentas[0]], movimentos: muitasLinhas });
+        const ferramenta = backup.ferramentas[0];
+        const muitasLinhas = Array.from({ length: 31 }, (_, idx) => ({
+            id: idx + 1,
+            ferramenta_id: ferramenta.id,
+            ferramenta_nome: ferramenta.nome,
+            ferramenta_codigo: ferramenta.codigo,
+            tipo: 'entrada',
+            natureza: 'reposicao',
+            quantidade: 1,
+            responsavel: 'Operador QA',
+            data_movimento: backup.exportado_em,
+        }));
+        await restaurarDireto({
+            ...backup,
+            ferramentas: [{ ...ferramenta, qtd_atual: ferramenta.qtd_atual + muitasLinhas.length }],
+            movimentos: muitasLinhas,
+        });
         await abrirComTeclado('relatorios');
         await waitFor('document.querySelector("#rel-paginacao [data-acao=proximo]")', 'report pagination at 200%');
         await assertFits('Relatórios');
@@ -440,7 +455,16 @@ try {
             }
         }
         console.log('PASS 200% real browser zoom, six screens, keyboard focus, accessible names and sampled contrast');
-        await restaurarDireto(backup);
+        // Restaurar o backup vazio não reinicia a sequência de IDs do IndexedDB.
+        await run(`(async () => {
+            (await abrirBanco()).close();
+            await new Promise((resolve, reject) => {
+                const exclusao = indexedDB.deleteDatabase(DB_NAME);
+                exclusao.onsuccess = () => resolve();
+                exclusao.onerror = () => reject(exclusao.error);
+                exclusao.onblocked = () => reject(new Error('Banco de teste ainda aberto.'));
+            });
+        })()`);
         await call('Page.navigate', { url: 'chrome://settings/appearance' });
         await waitFor('typeof chrome.settingsPrivate?.setDefaultZoom === "function"', 'reset browser zoom');
         await run('new Promise(resolve => chrome.settingsPrivate.setDefaultZoom(1, resolve))');
@@ -473,7 +497,7 @@ try {
         await run('navegarPara("emuso")');
         await waitFor(`document.querySelector('[data-saida-id="${b}"]')`, 'retirada B');
         await click(`[data-saida-id="${b}"]`);
-        await set('confirm-referencia', 'DEV-B2');
+        assert.equal(await run('document.getElementById("confirm-referencia") === null'), true);
         await set('confirm-quantidade-valor', '2');
         assert.equal(await run('document.getElementById("confirm-btn").disabled'), true);
         await set('confirm-quantidade-valor', '1');
@@ -481,7 +505,7 @@ try {
         await waitFor('document.getElementById("modal-input-texto").open', 'responsável pela devolução');
         await set('modal-input-field', 'Operador QA');
         await click('#modal-input-ok');
-        await waitFor(`DB.listarMovimentos().then(ms => ms.some(m => m.referencia === 'DEV-B2' && m.saida_id === ${b}))`, 'devolução da segunda unidade de B');
+        await waitFor(`DB.listarMovimentos().then(ms => ms.some(m => m.saida_id === ${b} && m.referencia === undefined))`, 'devolução da segunda unidade de B');
         assert.deepEqual((await ler()).abertas, [[a, 3]]);
         console.log('PASS reposição mantém retiradas, devolução parcial vinculada a B, excesso recusado e horário anterior à saída');
 
@@ -664,7 +688,6 @@ try {
         await waitFor('document.querySelector("#emuso-tbody tr button")', 'open movements');
         assert.ok(await run('[...document.querySelectorAll("#emuso-tbody tr")].some(tr => tr.textContent.includes("Vence em 0d"))'));
         await run(`[...document.querySelectorAll('#emuso-tbody tr')].find(tr => tr.textContent.includes('QA-01')).querySelector('button').click()`);
-        await set('confirm-referencia', 'QA-DEVOLUCAO-01');
         await click('#confirm-btn');
         await waitFor('document.getElementById("modal-input-texto").open', 'return contact');
         await set('modal-input-field', 'Cacá');

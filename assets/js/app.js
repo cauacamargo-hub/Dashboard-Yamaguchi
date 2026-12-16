@@ -340,15 +340,13 @@ function confirmar(titulo, mensagem, txtConfirmar = 'Confirmar', copia, limiteQu
     verificar.onclick = () => verificacao.click();
     const grupoQuantidade = document.getElementById('confirm-quantidade');
     const quantidade = document.getElementById('confirm-quantidade-valor');
-    const referencia = document.getElementById('confirm-referencia');
     grupoQuantidade.hidden = limiteQuantidade === undefined;
     quantidade.max = limiteQuantidade ?? '';
     quantidade.value = limiteQuantidade ?? '';
-    referencia.value = '';
     const conferirQuantidade = () => {
-        botao.disabled = !quantidade.value || !quantidade.validity.valid || !referencia.value.trim();
+        botao.disabled = !quantidade.value || !quantidade.validity.valid;
     };
-    quantidade.oninput = referencia.oninput = limiteQuantidade === undefined ? null : conferirQuantidade;
+    quantidade.oninput = limiteQuantidade === undefined ? null : conferirQuantidade;
     botao.disabled = Boolean(copia);
     if (limiteQuantidade !== undefined) conferirQuantidade();
     let verificarVersao = 0;
@@ -379,11 +377,11 @@ function confirmar(titulo, mensagem, txtConfirmar = 'Confirmar', copia, limiteQu
     return abrirDialogo(overlay, {
         confirmar: botao, cancelar: document.getElementById('confirm-cancel'),
     }).then(ok => ok && limiteQuantidade !== undefined
-        ? { quantidade: quantidade.valueAsNumber, referencia: referencia.value }
+        ? { quantidade: quantidade.valueAsNumber }
         : ok).finally(() => {
         verificarVersao++;
         backup.onclick = null;
-        verificar.onclick = verificacao.onchange = quantidade.oninput = referencia.oninput = null;
+        verificar.onclick = verificacao.onchange = quantidade.oninput = null;
     });
 }
 
