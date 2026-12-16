@@ -1,19 +1,22 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { extname, join, resolve, sep } from 'node:path';
+import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { connect, entrarComoEncarregado, entrarPerfil, until } from './chromium-driver.mjs';
 
 const executable = process.argv[2];
 if (!executable) throw new Error('Pass the path to Chrome or Edge as the first argument.');
 const root = fileURLToPath(new URL('../', import.meta.url));
-const profile = await mkdtemp(join(tmpdir(), 'yamaguchi-qa-'));
+const temp = await realpath(tmpdir());
+const profile = await realpath(await mkdtemp(join(temp, 'yamaguchi-qa-')));
 const downloads = join(profile, 'downloads');
+await mkdir(downloads);
 const browser = spawn(executable, [
     '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
     '--disable-gpu', '--disable-software-rasterizer',
@@ -23,6 +26,7 @@ const browser = spawn(executable, [
 ], { windowsHide: true, stdio: ['ignore', 'ignore', process.env.QA_BROWSER_LOG ? 'inherit' : 'ignore'] });
 browser.on('error', error => { console.error(error.message); });
 const pwaScope = '/qa-pwa/';
+const git = promisify(execFile);
 let pwaRelease = 'qa-first';
 let failedAssetRequests = 0;
 
@@ -44,7 +48,8 @@ const server = createServer(async (request, response) => {
         response.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><title>QA fixture</title>');
         return;
     }
-    const path = resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
+    const recurso = pathname === '/' ? '/index.html' : pathname;
+    const path = resolve(root, '.' + recurso);
     if (!path.startsWith(resolve(root) + sep)) {
         response.writeHead(403).end();
         return;
@@ -56,11 +61,15 @@ const server = createServer(async (request, response) => {
         '.png': 'image/png', '.woff2': 'font/woff2',
     };
     try {
-        let content = await readFile(path);
-        if (scopedPwa && extname(path) === '.html') {
+        const baseline = scopedPwa && release === 'pastilha-baseline';
+        const pacoteReal = baseline || release === 'pastilha-current';
+        let content = baseline
+            ? (await git('git', ['show', '26857bd:' + recurso.slice(1)], { cwd: root, encoding: 'buffer' })).stdout
+            : await readFile(path);
+        if (scopedPwa && !pacoteReal && extname(path) === '.html') {
             content = content.toString('utf8').replace('<html ', `<html data-qa-release="${release}" `);
         }
-        if (scopedPwa && pathname === '/sw.js') {
+        if (scopedPwa && !pacoteReal && pathname === '/sw.js') {
             content = content.toString('utf8').replace(
                 /const CACHE_VERSION = CACHE_PREFIX \+ '[^']+';/,
                 `const CACHE_VERSION = CACHE_PREFIX + '${release}';`
@@ -279,7 +288,7 @@ try {
             req.onsuccess = () => { req.result.close(); resolve(); };
         })`);
         await navigate(legado, 0);
-        assert.equal(await run('abrirBanco().then(db => db.version)'), 5);
+        assert.equal(await run('abrirBanco().then(db => db.version)'), 6);
         assert.equal(await run('Acesso.resumo().expiraEm'), prazoAntigo);
         assert.equal(await run('Acesso.resumo().estado'), 'expirado');
         await assert.rejects(run('DB.adicionarFerramenta(DEMO_FERRAMENTAS[0])'), /somente leitura/);
@@ -470,7 +479,74 @@ try {
         await run('new Promise(resolve => chrome.settingsPrivate.setDefaultZoom(1, resolve))');
     }
 
-    if (process.argv.includes('--industrial-only')) {
+    if (process.argv.includes('--pastilha-only')) {
+        const { testarPastilhas } = await import('./pastilha-integridade.mjs');
+        const url = `http://127.0.0.1:${server.address().port}/`;
+        const conectar = async () => {
+            const alvo = await (await fetch(endpoint + '/json/new?about:blank', { method: 'PUT' })).json();
+            const outra = await connect(alvo);
+            clients.push(outra);
+            return outra;
+        };
+        await testarPastilhas({ client, conectar, url });
+    } else if (process.argv.some(arg => ['--pastilha-ui-only', '--pastilha-offline-only', '--pastilha-pwa-offline-only'].includes(arg))) {
+        const { testarInterfacePastilhas } = await import('./pastilha-interface.mjs');
+        const arquivoOffline = process.argv.includes('--pastilha-offline-only');
+        const pwa = process.argv.includes('--pastilha-pwa-offline-only');
+        const offline = arquivoOffline || pwa;
+        const host = `http://127.0.0.1:${server.address().port}/`;
+        const escopo = new URL(pwaScope, host).href;
+        if (pwa) {
+            pwaRelease = 'pastilha-baseline';
+            await navigate(escopo, 9);
+            await waitFor('!!navigator.serviceWorker.controller', 'PWA 1.14 controla o posto de teste');
+            assert.equal(await run('abrirBanco().then(db => db.version)'), 5);
+            await run(`DB.listarFerramentas().then(fs => DB.adicionarMovimento({
+                ferramenta_id: fs.find(f => f.codigo === 'INS-002').id, tipo: 'entrada',
+                quantidade: 2, responsavel: 'QA antes da atualização', referencia: 'BASELINE-PWA',
+            }))`);
+            const anterior = await run('DB.lerInventario()');
+            pwaRelease = 'pastilha-current';
+            await run('navigator.serviceWorker.getRegistration().then(r => r.update()).then(() => true)');
+            await waitFor('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)', 'PWA 1.17 aguarda fechar abas');
+            assert.equal(await run('abrirBanco().then(db => db.version)'), 5);
+            await call('Page.navigate', { url: host + 'qa-fixture' });
+            await waitFor(`caches.keys().then(ks => ks.includes('yamaguchi:${escopo}:1.17') && !ks.includes('yamaguchi:${escopo}:1.14'))`,
+                'PWA 1.17 ativa e cache antigo removido');
+            await call('Network.enable');
+            await call('Network.emulateNetworkConditions', {
+                offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0,
+            });
+            await navigate(escopo + '?rede=offline', 9);
+            assert.equal(await run('abrirBanco().then(db => db.version)'), 6);
+            assert.deepEqual(await run('DB.lerInventario()'), anterior);
+            console.log('PASS pacote real PWA 1.14 → 1.17: espera, ativação, migração v5 → v6 e recarga offline sem alteração da base');
+        }
+        if (arquivoOffline) {
+            await call('Network.enable');
+            await call('Network.emulateNetworkConditions', {
+                offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0,
+            });
+        }
+        if (!pwa) await navigate(arquivoOffline ? page : host, 9);
+        try {
+            await testarInterfacePastilhas({ run, call, click, set, text, waitFor, escape });
+            if (offline) {
+                assert.equal(await run('navigator.onLine'), false);
+                const antes = await run('DB.lerInventario()');
+                await recarregarComLogin();
+                assert.deepEqual(await run('DB.lerInventario()'), antes);
+                console.log(`PASS ${pwa ? 'PWA atualizada' : 'arquivo local'} offline: inventário e histórico idênticos após recarga`);
+            }
+        } catch (erro) {
+            if (client.exceptions.length) console.error(client.exceptions.map(ex => ex.exception?.description ?? ex.text));
+            throw erro;
+        }
+    } else if (process.argv.includes('--pastilha-bi-only')) {
+        const { testarAnalyticsPastilhas } = await import('./pastilha-analytics-browser.mjs');
+        await navigate(`http://127.0.0.1:${server.address().port}/`, 9);
+        await testarAnalyticsPastilhas({ run, call, set, text });
+    } else if (process.argv.includes('--industrial-only')) {
         const url = `http://127.0.0.1:${server.address().port}/`;
         await navigate(url, 0);
         const alvo = await (await fetch(endpoint + '/json/new?about:blank', { method: 'PUT' })).json();
@@ -478,7 +554,7 @@ try {
         clients.push(outra);
         await outra.call('Page.navigate', { url });
         await entrarComoEncarregado(outra.evaluate);
-        const id = await run('DB.adicionarFerramenta({ ...DEMO_FERRAMENTAS[0], codigo: "QA-INDUSTRIAL", qtd_atual: 10 })');
+        const id = await run('DB.adicionarFerramenta({ ...DEMO_FERRAMENTAS[0], tipo: "fresa", codigo: "QA-INDUSTRIAL", qtd_atual: 10 })');
         const movimento = (tipo, b) => `DB.adicionarMovimento({
             ferramenta_id: ${id}, tipo: ${JSON.stringify(tipo)}, responsavel: "QA", ...${JSON.stringify(b)}
         })`;
@@ -593,7 +669,7 @@ try {
     } else if (!process.argv.includes('--operational-only')) {
         await testarAcessibilidade();
     }
-    if (!process.argv.some(arg => ['--pilot-only', '--accessibility-only', '--industrial-only'].includes(arg))) {
+    if (!process.argv.some(arg => ['--pilot-only', '--accessibility-only', '--industrial-only', '--pastilha-only', '--pastilha-ui-only', '--pastilha-offline-only', '--pastilha-pwa-offline-only', '--pastilha-bi-only'].includes(arg))) {
         await navigate(page, 9);
         assert.equal(await run('DB.lerInventario().then(d => d.movimentos.length)'), 0);
         assert.equal(await run('DB.listarFerramentas().then(f => f.find(f => f.codigo === "INS-001").qtd_atual)'), 24);
@@ -797,7 +873,7 @@ try {
             };
         })`);
         await navigate(migra, 1);
-        assert.equal(await run('abrirBanco().then(db => db.version)'), 5);
+        assert.equal(await run('abrirBanco().then(db => db.version)'), 6);
         assert.deepEqual(await run('DB.obterFerramenta(11)'), legado);
         assert.deepEqual(await run('DB.listarMovimentos()'), [registro]);
         await click('[data-page=ferramentas]');
@@ -809,7 +885,7 @@ try {
         await recarregarComLogin();
         await waitFor('document.querySelector("#kpi-total")?.textContent === "0"', 'deleted inventory stays empty');
         assert.deepEqual(await run('DB.listarMovimentos()'), [registro]);
-        console.log('PASS IndexedDB v1 to v5 upgrade, delete with immutable history and reload');
+        console.log('PASS IndexedDB v1 to v6 upgrade, delete with immutable history and reload');
 
         const otherTarget = await (await fetch(endpoint + '/json/new?about:blank', { method: 'PUT' })).json();
         const other = await connect(otherTarget);
@@ -873,6 +949,20 @@ try {
         await waitFor(controllerMatches, 'first scoped PWA release');
         assert.equal(await run('document.documentElement.dataset.qaRelease'), 'qa-first');
         await run('caches.open("qa-unrelated-app").then(() => true)');
+        const pwaInventario = await run(`(async () => {
+            const ferramenta = (await DB.listarFerramentas()).find(f => f.codigo === 'INS-001');
+            await DB.adicionarMovimento({ ferramenta_id: ferramenta.id, tipo: 'entrada', quantidade: 2, responsavel: 'QA PWA' });
+            const mover = (dados, controle) => DB.adicionarMovimento({
+                ferramenta_id: ferramenta.id, quantidade: 1, responsavel: 'QA PWA', ...dados,
+                controle_pastilha: { unidade: 'un', ...controle },
+            });
+            const saida_id = await mover({ tipo: 'saida' }, { origem: 'nova' });
+            await mover({ tipo: 'entrada', saida_id, referencia: 'PWA-ETIQUETA' }, {
+                condicao: 'reutilizavel', arestas: [{ fim: 'desgaste', pecas_usinadas: 8 }],
+            });
+            await mover({ tipo: 'saida' }, { origem: 'sem_historico' });
+            return DB.lerInventario();
+        })()`);
 
         pwaRelease = 'qa-incomplete';
         const brokenWorkerState = await run(`(async () => {
@@ -921,12 +1011,16 @@ try {
         });
         await navigate(pwaUrl + '?offline=2', 9);
         assert.equal(await run('document.documentElement.dataset.qaRelease'), 'qa-complete');
-        assert.deepEqual(await run('DB.lerInventario()'), {
-            ferramentas: hostedBackup.ferramentas, movimentos: hostedBackup.movimentos,
-        });
+        assert.deepEqual(await run('DB.lerInventario()'), pwaInventario);
         assert.equal(await run('navigator.onLine'), false);
         assert.equal(await run('Chart.version'), '4.4.0');
-        console.log('PASS failed PWA install, complete update, scoped cache cleanup and offline reload');
+        await run('navegarPara("bi")');
+        assert.match(await text('#bi-pastilhas-ponta tbody'), /INS-001.*8/);
+        await run('navegarPara("movimentos")');
+        await set('mov-ferramenta', String(pwaInventario.ferramentas.find(f => f.codigo === 'INS-001').id), 'change');
+        await set('mov-pastilha-origem', 'reuso', 'change');
+        assert.match(await text('#mov-pastilha-etiqueta'), /PWA-ETIQUETA/);
+        console.log('PASS atualização PWA incompleta recusada, atualização completa offline, estoque, pendências, etiqueta e Analytics preservados');
 
         await call('Emulation.setDeviceMetricsOverride', {
             width: 320, height: 568, deviceScaleFactor: 1, mobile: true,
@@ -954,16 +1048,25 @@ try {
     for (const connection of clients) assert.deepEqual(connection.exceptions, []);
     console.log('PASS verificações selecionadas do navegador');
 } finally {
-    for (const client of clients) client.close();
     server.close();
     if (browser.exitCode === null && browser.signalCode === null && browser.pid) {
         const exited = once(browser, 'exit');
-        browser.kill();
-        await Promise.race([exited, delay(3000)]);
+        if (clients[0]) {
+            clients[0].call('Browser.close').catch(() => {});
+            await Promise.race([exited, delay(3000)]);
+        }
+        if (browser.exitCode === null && browser.signalCode === null) {
+            browser.kill();
+            await Promise.race([exited, delay(3000)]);
+        }
     }
+    for (const client of clients) client.close();
 
     // Remove only the unique temporary profile created for this run.
-    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(error => {
+    assert.equal(await realpath(profile), profile);
+    assert.equal(dirname(profile), temp);
+    assert.ok(basename(profile).startsWith('yamaguchi-qa-'));
+    await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }).catch(error => {
         console.warn(`Temporary profile could not be removed: ${error.message}`);
     });
 }

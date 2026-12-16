@@ -49,6 +49,8 @@ function calcularMetricasBI(ferramentas, movimentos) {
 
         // === COST ANALYSIS ===
         analise_custos: calcularAnaliseCustos(ferramentas),
+
+        eventos_pastilhas: calcularEventosPastilhas(ferramentas, movimentos),
     };
 }
 
@@ -273,9 +275,132 @@ function contarMovimentosPorData(movimentos, data) {
     return movimentos.filter(m => dataLocalISO(new Date(m.data_movimento)) === dataStr).length;
 }
 
+const PASTILHA_SEM_OPERADOR = { chave: 'sem-atribuicao', nome: 'Sem atribuição' };
+const PASTILHA_OPERADOR_COMPARTILHADO = { chave: 'compartilhado', nome: 'Compartilhado' };
+
+function operadorPastilha(valor) {
+    const nome = typeof valor === 'string' ? valor.normalize('NFC').trim().replace(/\s+/g, ' ') : '';
+    return nome ? { chave: 'nome:' + nome.toLocaleLowerCase('pt-BR'), nome } : PASTILHA_SEM_OPERADOR;
+}
+
+function combinarOperadoresPastilha(anterior, atual) {
+    if (!anterior || anterior.chave === atual.chave) return atual;
+    if (anterior === PASTILHA_SEM_OPERADOR || atual === PASTILHA_SEM_OPERADOR) return PASTILHA_SEM_OPERADOR;
+    return PASTILHA_OPERADOR_COMPARTILHADO;
+}
+
+function amostraPastilha(inicioConhecido) {
+    return { completa: inicioConhecido, pecas: 0n, operador: null };
+}
+
+function acumularPecasPastilha(amostra, pecas, operador) {
+    if (!Number.isSafeInteger(pecas) || pecas < 0) {
+        amostra.completa = false;
+        return;
+    }
+    amostra.pecas += BigInt(pecas);
+    amostra.operador = combinarOperadoresPastilha(amostra.operador, operador);
+}
+
+function calcularEventosPastilhas(ferramentas, movimentos) {
+    const devolucoes = movimentos.filter(m => m.natureza === 'devolucao'
+        && m.controle_pastilha?.unidade === 'un'
+        && ['reutilizavel', 'desgaste', 'quebrada'].includes(m.controle_pastilha.condicao));
+    if (!devolucoes.length) return [];
+
+    const porId = new Map(movimentos.map(m => [m.id, m]));
+    const cadastro = new Map(ferramentas.map(f => [f.id, f]));
+    const historico = new Map();
+    const reutilizaveis = new Map();
+    const eventos = [];
+
+    for (const m of devolucoes.sort((a, b) => a.id - b.id)) {
+        const retirada = porId.get(m.saida_id);
+        if (!retirada || retirada.id >= m.id || retirada.tipo !== 'saida'
+            || retirada.ferramenta_id !== m.ferramenta_id || !Number.isSafeInteger(m.quantidade) || m.quantidade < 1) continue;
+        const data = new Date(m.data_movimento);
+        if (!Number.isFinite(data.getTime())) continue;
+        const { condicao, arestas, operador } = m.controle_pastilha;
+        const autor = operadorPastilha(operador);
+        historico.set(m.ferramenta_id, `${m.ferramenta_codigo} · ${m.ferramenta_nome}`);
+        const base = { data: dataLocalISO(data), ferramentaId: m.ferramenta_id };
+        eventos.push({ ...base, metrica: condicao, quantidade: BigInt(m.quantidade), operador: autor });
+        if (m.quantidade !== 1) continue;
+
+        const origem = retirada.controle_pastilha;
+        const anterior = reutilizaveis.get(origem?.devolucao_anterior_id);
+        const nova = origem?.origem === 'nova';
+        // Uma retirada em lote inicia uma amostra independente para cada unidade devolvida.
+        const cadeia = anterior && origem.origem === 'reuso' && anterior.ferramentaId === m.ferramenta_id
+            ? anterior : { ferramentaId: m.ferramenta_id, ponta: amostraPastilha(nova), vida: amostraPastilha(nova) };
+        if (cadeia === anterior) reutilizaveis.delete(origem.devolucao_anterior_id);
+
+        if (!Array.isArray(arestas)) {
+            cadeia.ponta = amostraPastilha(false);
+            cadeia.vida.completa = false;
+        } else {
+            for (const aresta of arestas) {
+                acumularPecasPastilha(cadeia.ponta, aresta?.pecas_usinadas, autor);
+                acumularPecasPastilha(cadeia.vida, aresta?.pecas_usinadas, autor);
+                if (aresta?.fim === 'desgaste' || aresta?.fim === 'quebra') {
+                    if (cadeia.ponta.completa) eventos.push({
+                        ...base, metrica: 'ponta', quantidade: cadeia.ponta.pecas,
+                        operador: cadeia.ponta.operador ?? PASTILHA_SEM_OPERADOR,
+                    });
+                    cadeia.ponta = amostraPastilha(aresta.fim === 'desgaste');
+                }
+            }
+        }
+        if (condicao === 'reutilizavel') reutilizaveis.set(m.id, cadeia);
+        else if (cadeia.vida.completa) eventos.push({
+            ...base, metrica: 'pastilha', quantidade: cadeia.vida.pecas,
+            operador: cadeia.vida.operador ?? PASTILHA_SEM_OPERADOR,
+        });
+    }
+
+    for (const evento of eventos) {
+        const ferramenta = cadastro.get(evento.ferramentaId);
+        evento.modelo = ferramenta ? `${ferramenta.codigo} · ${ferramenta.nome}` : historico.get(evento.ferramentaId);
+    }
+    return eventos;
+}
+
+function agruparEventosPastilhas(eventos, { por = 'modelo', inicio = '', fim = '' } = {}) {
+    const porOperador = por === 'operador';
+    const grupos = new Map();
+    for (const evento of eventos) {
+        if ((inicio && evento.data < inicio) || (fim && evento.data > fim)) continue;
+        const id = porOperador ? evento.operador.chave : evento.ferramentaId;
+        if (!grupos.has(id)) grupos.set(id, {
+            nome: porOperador ? evento.operador.nome : evento.modelo,
+            ponta: { pecas: 0n, amostras: 0 },
+            pastilha: { pecas: 0n, amostras: 0 },
+            reutilizavel: 0n, desgaste: 0n, quebrada: 0n,
+        });
+        const grupo = grupos.get(id);
+        if (evento.metrica === 'ponta' || evento.metrica === 'pastilha') {
+            grupo[evento.metrica].pecas += evento.quantidade;
+            grupo[evento.metrica].amostras++;
+        } else grupo[evento.metrica] += evento.quantidade;
+    }
+    return [...grupos.values()].map(grupo => {
+        const descartes = grupo.desgaste + grupo.quebrada;
+        for (const metrica of ['ponta', 'pastilha']) {
+            const amostra = grupo[metrica];
+            amostra.media = amostra.amostras ? Number(amostra.pecas) / amostra.amostras : null;
+        }
+        return {
+            ...grupo, descartes, total: grupo.reutilizavel + descartes,
+            taxaQuebra: descartes ? Number(grupo.quebrada) / Number(descartes) : null,
+            taxaDesgaste: descartes ? Number(grupo.desgaste) / Number(descartes) : null,
+        };
+    }).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+
 // Export
 window.BI = {
     calcularMetricasBI,
+    agruparEventosPastilhas,
     calcularTopFerramentas,
     calcularUsoPorCategoria,
     calcularTendencia30Dias,

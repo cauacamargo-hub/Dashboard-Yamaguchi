@@ -200,6 +200,11 @@ window.Relatorios = {
     /** Descreve os vínculos e a auditoria para a tabela e o CSV. */
     detalhesMovimento(movimento) {
         const partes = [movimento.observacoes];
+        const resumoPastilha = resumoDevolucaoPastilha(movimento);
+        if (resumoPastilha) {
+            partes.push(resumoPastilha);
+            if (movimento.controle_pastilha.operador) partes.push('Operador: ' + movimento.controle_pastilha.operador);
+        }
         if (movimento.natureza === 'ajuste') partes.push('Saldo: ' + movimento.saldo_anterior + ' → ' + movimento.saldo_novo);
         if (movimento.saida_id) partes.push('Retirada #' + movimento.saida_id);
         if (movimento.referencia) partes.push('Referência: ' + movimento.referencia);

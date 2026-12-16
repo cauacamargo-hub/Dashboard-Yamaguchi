@@ -631,6 +631,12 @@ function preencherBadgeMovimento(badge, movimento) {
     badge.append(rotuloMovimento(movimento));
 }
 
+function resumoDevolucaoPastilha(movimento) {
+    const condicao = movimento.controle_pastilha?.condicao;
+    const rotulo = { reutilizavel: 'Reutilizável', desgaste: 'Fim de vida', quebrada: 'Quebrada ou lascada' }[condicao];
+    return rotulo ? `${rotulo} · Volta ao estoque: ${condicao === 'reutilizavel' ? movimento.quantidade : 0}` : '';
+}
+
 /** Atualiza o badge de alerta na sidebar */
 function atualizarBadgeSidebar(ferramentas) {
     const criticos = ferramentas.filter(f => f.qtd_atual <= f.qtd_minima).length;
