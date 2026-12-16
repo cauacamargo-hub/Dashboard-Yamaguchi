@@ -1008,6 +1008,21 @@ body[data-painel-bloqueado] > :is(.main, .sidebar, .sidebar-overlay, .btn-hambur
 #acesso-erro, #acesso-admin-erro { color: var(--danger); }
 #acesso-codigo-gerado { overflow-wrap: anywhere; }
 
+.alerta-estoque {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border);
+    overflow-wrap: anywhere;
+}
+.alerta-estoque > :first-child { flex: 1 1 120px; min-width: 0; }
+
+#solicitacao-compra-texto { white-space: pre-wrap; overflow-wrap: anywhere; }
+#solicitacao-compra-status { flex-basis: 100%; }
+#solicitacao-compra-status:empty { display: none; }
+
 @media print {
     body { display: block; min-height: 0; }
     .sidebar {
@@ -1028,4 +1043,26 @@ body[data-painel-bloqueado] > :is(.main, .sidebar, .sidebar-overlay, .btn-hambur
     #page-relatorios .data-table :is(th, td) { padding-inline: 4px; }
     #page-relatorios .data-table th { letter-spacing: normal; }
     #page-relatorios .data-table td { overflow-wrap: anywhere; }
+
+    body:has(> #modal-solicitacao-compra[open]) > :not(#modal-solicitacao-compra),
+    #modal-solicitacao-compra .modal-footer { display: none; }
+    #modal-solicitacao-compra[open] {
+        position: static;
+        display: block;
+        width: auto;
+        height: auto;
+        padding: 0;
+        overflow: visible;
+        color: #000;
+    }
+    #modal-solicitacao-compra::backdrop { display: none; }
+    #modal-solicitacao-compra .modal {
+        max-width: none;
+        max-height: none;
+        overflow: visible;
+        color: #000;
+        background: #fff;
+        box-shadow: none;
+    }
+    #solicitacao-compra-titulo { color: #000; }
 }

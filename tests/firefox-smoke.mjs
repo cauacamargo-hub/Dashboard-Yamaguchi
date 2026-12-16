@@ -66,7 +66,7 @@ try {
     await pagina.locator('input[name="mov-tipo"][value="saida"]').evaluate(input => input.click());
     await pagina.locator('#mov-quantidade').fill('2');
     await pagina.locator('#mov-responsavel').fill('João QA');
-    await pagina.locator('#mov-referencia').fill('QA-SMOKE-01');
+    assert.equal(await pagina.locator('#mov-referencia').count(), 0);
     await pagina.locator('#mov-maquina').fill('Centro #1');
     await pagina.locator('#btn-registrar-mov').click();
     await pagina.waitForFunction(async id => (await DB.obterFerramenta(id)).qtd_atual === 0, ferramenta.id);

@@ -33,10 +33,10 @@ O piloto é aplicado pelo código local. O acesso ao computador e ao perfil do n
 ## Checklist de entrega no posto
 
 1. **Antes da troca.** Pause os lançamentos. Confirme a pasta ou o endereço da PWA, o navegador e o perfil em uso. Em **Relatórios → Backup JSON**, salve uma cópia datada fora do perfil, de preferência fora do posto. Confirme que o arquivo abre como JSON. Registre os saldos dos itens a conferir, as retiradas em aberto, as etiquetas reutilizáveis em estoque e os últimos movimentos.
-2. **Atualize o pacote inteiro.** Em modo arquivo, substitua a pasta da aplicação mantendo juntos `index.html`, `assets/`, `manifest.json` e `sw.js`. Confira se o mesmo perfil e caminho reabrem a base esperada. Em modo PWA, publique todos os arquivos no mesmo endereço, abra o painel com o servidor acessível, feche as abas e janelas instaladas do painel e reabra no mesmo perfil. Esta entrega usa cache PWA **1.17** e IndexedDB **v6**. Preserve os dados do site.
-3. **Confirme a recarga offline.** Depois de o pacote carregar, desative a rede no posto de teste e reabra o painel. Confira login de **Encarregado**, o fluxo de **Devolver pastilha** e **Analytics → Desempenho de pastilhas**. Compare os saldos, as pendências, as referências recentes e os rótulos reutilizáveis com os registros da etapa 1.
+2. **Atualize o pacote inteiro.** Em modo arquivo, substitua a pasta da aplicação mantendo juntos `index.html`, `assets/`, `manifest.json` e `sw.js`. Confira se o mesmo perfil e caminho reabrem a base esperada. Em modo PWA, publique todos os arquivos no mesmo endereço, abra o painel com o servidor acessível, feche as abas e janelas instaladas do painel e reabra no mesmo perfil. Esta entrega usa cache PWA **1.19** e IndexedDB **v6**. Preserve os dados do site.
+3. **Confirme a recarga offline.** Depois de o pacote carregar, desative a rede no posto de teste e reabra o painel. Confira login de **Encarregado**, o fluxo de **Devolver pastilha** e **Analytics → Desempenho de pastilhas**. Compare os saldos, as pendências, os movimentos recentes e as etiquetas reutilizáveis com os registros da etapa 1.
 4. **Restaure se precisar recuperar a base.** Entre como **Encarregado** ativo no destino e abra **Relatórios → Importar**. Confira nome, data e contagens do JSON recebido. Se o destino já tiver dados, use **Baixar backup atual** e depois **Conferir arquivo salvo** para selecionar a salvaguarda que acabou de baixar. Confirme a substituição, reabra o painel e refaça a conferência. Se o inventário do destino mudar durante o processo, gere e confira outra salvaguarda. O JSON substitui o estoque e o histórico do destino. Senhas, código de recuperação e prazos são da instalação.
-5. **Confira o físico com o encarregado.** Conte as pastilhas utilizáveis e confronte com **Ferramentas**. Confira as retiradas em **Em Uso** e faça a correspondência de cada etiqueta física reutilizável com a opção em **Movimentos**. Separe quebradas e esgotadas do estoque utilizável. Se houver divergência, pause os lançamentos da ferramenta até conciliar saldos, pendências e referências. Ao fim do turno, salve outra cópia JSON fora do posto.
+5. **Confira o físico com o encarregado.** Conte as pastilhas utilizáveis e confronte com **Ferramentas**. Confira as retiradas em **Em Uso** e faça a correspondência de cada etiqueta física reutilizável com a opção em **Movimentos**. Separe quebradas e esgotadas do estoque utilizável. Se houver divergência, pause os lançamentos da ferramenta até conciliar saldos, pendências e etiquetas. Ao fim do turno, salve outra cópia JSON fora do posto.
 
 O pacote anterior não abre o banco após a migração para v6. Se precisar voltar à versão anterior, use outro perfil com o backup anterior à troca. Guarde também o JSON 1.2 da versão atual para recuperar os lançamentos de Pastilhas em uma instalação compatível.
 
@@ -66,7 +66,7 @@ DashboardYamaguchi/
 ### 🏠 Visão Geral (Dashboard)
 - KPIs: total de ferramentas, itens com estoque abaixo do mínimo, movimentos do dia, última movimentação
 - Gráfico de barras: Top 6 ferramentas mais movimentadas
-- Lista de alertas: ferramentas com estoque crítico
+- Em **Alertas de Estoque Baixo**, escolha **Gerar solicitação** quando o saldo estiver no mínimo ou abaixo. Confira Código e Nome e use **Copiar texto** ou **Imprimir** para entregar a solicitação à equipe de compras.
 - Tabela com as últimas 8 movimentações
 
 ### 🔧 Ferramentas
@@ -103,16 +103,16 @@ DashboardYamaguchi/
 
 1. Em **Ferramentas**, cadastre a pastilha como **Inserto**, em **Unidade (un)**, e informe quantas pontas podem ser usadas.
 2. Em **Movimentos → Saída**, selecione a origem. Use **Nova, confirmada sem uso** para pastilhas verificadas, **Sem histórico** quando a origem for desconhecida e **Reutilização com etiqueta** para retirar uma unidade identificada. Confira a etiqueta antes de registrar a saída.
-3. Em **Em Uso → Devolver**, escolha a condição e informe responsável e referência. Registre uma condição por operação. Para condições diferentes da mesma retirada, registre devoluções parciais separadas.
+3. Em **Em Uso → Devolver**, escolha a condição e informe o responsável. Para condições diferentes da mesma retirada, registre devoluções parciais separadas.
 
    | Condição | Estoque utilizável | Conferência no posto |
    |---|---|---|
-   | Reutilizável, com aresta utilizável | Credita a devolução | Etiquete a pastilha em unidades ou seu porta-pastilha com a referência da primeira devolução. Mantenha a etiqueta nos próximos reusos. |
+   | Reutilizável, com aresta utilizável | Credita a devolução | Após gravar, identifique a pastilha ou seu porta-pastilha com a etiqueta gerada pelo painel. Mantenha a etiqueta nos próximos reusos. |
    | Desgaste normal, fim de vida | Sem crédito | Separe para descarte quando acabarem as arestas utilizáveis. |
    | Quebrada ou lascada | Sem crédito | Informe a observação e separe a pastilha para descarte. |
 
 4. Para medir a usinagem, registre uma pastilha por vez e informe as peças feitas desde o último apontamento e o estado de cada aresta. Preencha o operador que usinou quando conhecido. Registre zero só quando ele foi apurado. Deixe o campo em branco quando a contagem for desconhecida.
-5. Confira **Volta ao estoque** e **Restam em aberto** antes de gravar. Use uma referência única por operação. A etiqueta permanece com a pastilha. Cada retirada ou devolução posterior recebe uma referência própria. Após uma interrupção, busque a referência em **Relatórios** e use a mesma se precisar reenviar a operação.
+5. Confira **Volta ao estoque** e **Restam em aberto** antes de gravar. Após uma interrupção, confira em **Relatórios** se o movimento foi registrado antes de tentar lançá-lo novamente.
 
 ### Analytics
 
@@ -176,7 +176,7 @@ Use versões atuais de Chrome, Edge ou Firefox, com IndexedDB, Web Crypto e diá
 ## Autor e Versão
 
 - **Desenvolvimento**: Cauã Victor Camargo · Quadscore
-- **Cache PWA desta entrega** · 1.17
+- **Cache PWA desta entrega** · 1.19
 - **Empresa**: Yamaguchi
 - **Data**: Junho 2026
 

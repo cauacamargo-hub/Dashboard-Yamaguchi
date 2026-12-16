@@ -190,7 +190,6 @@ window.Movimentos = {
         const maquina     = tipo === 'saida' ? document.getElementById('mov-maquina').value.trim() : '';
         const retorno     = tipo === 'saida' ? document.getElementById('mov-retorno').value : '';
         const obs         = document.getElementById('mov-obs').value.trim();
-        const referencia  = document.getElementById('mov-referencia').value;
         const pastilha = tipo === 'saida' && ferramenta?.dataset.tipo === 'inserto';
         const origem = document.getElementById('mov-pastilha-origem').value;
         const controle_pastilha = pastilha ? { unidade: ferramenta.dataset.unidade, origem } : undefined;
@@ -238,7 +237,6 @@ window.Movimentos = {
                 maquina_destino:  maquina,
                 previsao_retorno: retorno,
                 observacoes:      obs,
-                referencia,
                 ...(pastilha && { controle_pastilha }),
             }, { ferramentaOriginal: { data_cadastro: ferramenta.dataset.cadastro }, ...(pastilha && { revisao: this.revisao }) });
 

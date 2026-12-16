@@ -3,7 +3,7 @@
  * Uma versão nova aguarda o fechamento das abas da versão anterior.
  */
 const CACHE_PREFIX = `yamaguchi:${self.registration.scope}:`;
-const CACHE_VERSION = CACHE_PREFIX + '1.17';
+const CACHE_VERSION = CACHE_PREFIX + '1.19';
 
 // Lista de todos os assets a serem cacheados na instalação
 const ASSETS_TO_CACHE = [

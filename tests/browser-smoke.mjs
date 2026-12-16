@@ -479,7 +479,112 @@ try {
         await run('new Promise(resolve => chrome.settingsPrivate.setDefaultZoom(1, resolve))');
     }
 
-    if (process.argv.includes('--pastilha-only')) {
+    async function conferirEntregaCompra(botao, codigo, nome) {
+        const dialogo = 'document.getElementById("modal-solicitacao-compra")';
+        await call('Page.bringToFront');
+        await click(botao);
+        await waitFor(`${dialogo}.open`, 'solicitação aberta');
+        const conteudo = await text('#solicitacao-compra-texto');
+        assert.ok(conteudo.startsWith(`Código: ${codigo}\nNome: ${nome}\n`));
+        assert.equal(await run(`(() => {
+            const corpo = document.getElementById('solicitacao-compra-texto');
+            return corpo.scrollWidth <= corpo.clientWidth;
+        })()`), true);
+        await run(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+            writeText: async texto => { window.textoCopiado = texto; }
+        } })`);
+        await click('#solicitacao-compra-copiar');
+        await waitFor('document.getElementById("solicitacao-compra-status").textContent === "Texto copiado."', 'cópia confirmada');
+        assert.equal(await run('window.textoCopiado'), `Formulário de Solicitação de Compra\n\n${conteudo}`);
+        await run(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+            writeText: async () => { throw new Error('Cópia bloqueada no teste'); }
+        } })`);
+        await click('#solicitacao-compra-copiar');
+        await waitFor('getSelection().toString().includes("Formulário de Solicitação de Compra")', 'seleção para cópia manual');
+        assert.ok((await run('getSelection().toString()')).includes(conteudo));
+        await run('delete navigator.clipboard');
+        await run('window.imprimirOriginal = window.print; window.print = () => { window.imprimirAcionado = true; }');
+        await click('#solicitacao-compra-imprimir');
+        assert.equal(await run('window.imprimirAcionado'), true);
+        await run('window.print = window.imprimirOriginal');
+        await call('Emulation.setEmulatedMedia', { media: 'print' });
+        assert.equal(await run('getComputedStyle(document.querySelector("main")).display'), 'none');
+        assert.equal(await run('getComputedStyle(document.querySelector("#modal-solicitacao-compra .modal-footer")).display'), 'none');
+        const { data } = await call('Page.printToPDF', { printBackground: true });
+        assert.equal(Buffer.from(data, 'base64').subarray(0, 5).toString(), '%PDF-');
+        await call('Emulation.setEmulatedMedia', { media: '' });
+        await escape();
+        await waitFor(`!${dialogo}.open && !document.getElementById("solicitacao-compra-texto").textContent`, 'fechamento e limpeza');
+        assert.equal(await run(`document.activeElement === document.querySelector(${JSON.stringify(botao)})`), true);
+        return conteudo;
+    }
+
+    if (process.argv.includes('--solicitacao-only')) {
+        await call('Network.enable');
+        await call('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+        await navigate(page, 0);
+        assert.equal(await run('navigator.onLine'), false);
+        assert.equal(await run('document.querySelectorAll(".alerta-estoque button").length'), 0);
+        const nome = 'Fresa Ø & ' + 'descrição longa '.repeat(16).trim();
+        const ids = await run(`(async () => {
+            const casos = [[0, 0], [0, 3], [1, 2], [2, 2], [3, 2]];
+            const ids = [];
+            for (const [i, [qtd_atual, qtd_minima]] of casos.entries()) {
+                ids.push(await DB.adicionarFerramenta({ ...DEMO_FERRAMENTAS[2],
+                    codigo: '000' + i, nome: i === 0 ? ${JSON.stringify(nome)} : 'Ferramenta ' + i,
+                    fornecedor: i === 0 ? '' : 'Fornecedor de teste', qtd_atual, qtd_minima }));
+            }
+            await Dashboard.carregar();
+            return ids;
+        })()`);
+        const botao = codigo => `.alerta-estoque button[aria-label="Gerar solicitação para ${codigo}"]`;
+        assert.deepEqual(await run('Array.from(document.querySelectorAll(".alerta-estoque button"), botao => botao.getAttribute("aria-label"))'),
+            ['0000', '0001', '0002', '0003'].map(codigo => `Gerar solicitação para ${codigo}`));
+        const antes = await run('DB.lerInventario(true)');
+        await call('Emulation.setDeviceMetricsOverride', { width: 320, height: 720, deviceScaleFactor: 1, mobile: false });
+        assert.equal(await conferirEntregaCompra(botao('0000'), '0000', nome),
+            `Código: 0000\nNome: ${nome}\nQtd Atual: 0 un\nQtd Mínima: 0 un`);
+        await call('Emulation.clearDeviceMetricsOverride');
+
+        for (const campo of ['codigo', 'nome', 'qtd_atual', 'qtd_minima']) {
+            const eTexto = ['codigo', 'nome'].includes(campo);
+            for (const valor of (eTexto ? [undefined, null, '', '  ', 7] : [undefined, null, '', '0', -1, 0.5])) {
+                await run(`window.obterOriginal ||= DB.obterFerramenta;
+                    document.getElementById('toast-container').replaceChildren();
+                    DB.obterFerramenta = async id => ({ ...(await window.obterOriginal(id)), ${campo}: ${JSON.stringify(valor)} });`);
+                await click(botao('0000'));
+                await waitFor('document.getElementById("toast-container").textContent.includes("Confira")', `campo inválido: ${campo}`);
+                assert.equal(await run('document.getElementById("modal-solicitacao-compra").open'), false);
+                assert.equal(await text('#solicitacao-compra-texto'), '');
+            }
+        }
+        await run('DB.obterFerramenta = window.obterOriginal');
+        assert.deepEqual(await run('DB.lerInventario(true)'), antes);
+
+        const outra = await connect(await (await fetch(endpoint + '/json/new?about:blank', { method: 'PUT' })).json());
+        clients.push(outra);
+        await outra.call('Page.navigate', { url: page });
+        await entrarPerfil(outra.evaluate, 'encarregado');
+        await outra.evaluate(`DB.adicionarMovimento({ ferramenta_id: ${ids[0]}, tipo: 'entrada', quantidade: 1, responsavel: 'QA' })`);
+        await click(botao('0000'));
+        await waitFor('document.querySelectorAll(".alerta-estoque button").length === 3', 'reposição em outra aba');
+        assert.equal(await run('document.getElementById("modal-solicitacao-compra").open'), false);
+        await outra.evaluate(`DB.obterFerramenta(${ids[1]}).then(f => DB.excluirFerramenta(f, true))`);
+        await click(botao('0001'));
+        await waitFor('document.querySelectorAll(".alerta-estoque button").length === 2', 'exclusão em outra aba');
+        await outra.evaluate(`DB.obterFerramenta(${ids[2]}).then(f => DB.atualizarFerramenta(f, { nome: 'Nome atualizado' }))`);
+        await click(botao('0002'));
+        await waitFor('document.getElementById("modal-solicitacao-compra").open', 'abertura após edição em outra aba');
+        assert.match(await text('#solicitacao-compra-texto'), /Nome: Nome atualizado/);
+        const fim = await run('Acesso.resumo().expiraEm');
+        await run(`Date.now = () => ${fim}; TelaAcesso.reavaliar()`);
+        assert.equal(await run('Acesso.resumo().estado'), 'expirado');
+        await waitFor('!document.getElementById("modal-solicitacao-compra").open', 'fechamento pelo controle de acesso');
+        const inventarioExpirado = await run('DB.lerInventario(true)');
+        await conferirEntregaCompra(botao('0002'), '0002', 'Nome atualizado');
+        assert.deepEqual(await run('DB.lerInventario(true)'), inventarioExpirado);
+        console.log('PASS solicitação offline: limiar, dados inválidos, cópia manual, impressão, concorrência e inventário intacto');
+    } else if (process.argv.includes('--pastilha-only')) {
         const { testarPastilhas } = await import('./pastilha-integridade.mjs');
         const url = `http://127.0.0.1:${server.address().port}/`;
         const conectar = async () => {
@@ -508,11 +613,11 @@ try {
             const anterior = await run('DB.lerInventario()');
             pwaRelease = 'pastilha-current';
             await run('navigator.serviceWorker.getRegistration().then(r => r.update()).then(() => true)');
-            await waitFor('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)', 'PWA 1.17 aguarda fechar abas');
+            await waitFor('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)', 'PWA 1.19 aguarda fechar abas');
             assert.equal(await run('abrirBanco().then(db => db.version)'), 5);
             await call('Page.navigate', { url: host + 'qa-fixture' });
-            await waitFor(`caches.keys().then(ks => ks.includes('yamaguchi:${escopo}:1.17') && !ks.includes('yamaguchi:${escopo}:1.14'))`,
-                'PWA 1.17 ativa e cache antigo removido');
+            await waitFor(`caches.keys().then(ks => ks.includes('yamaguchi:${escopo}:1.19') && !ks.includes('yamaguchi:${escopo}:1.14'))`,
+                'PWA 1.19 ativa e cache antigo removido');
             await call('Network.enable');
             await call('Network.emulateNetworkConditions', {
                 offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0,
@@ -520,7 +625,10 @@ try {
             await navigate(escopo + '?rede=offline', 9);
             assert.equal(await run('abrirBanco().then(db => db.version)'), 6);
             assert.deepEqual(await run('DB.lerInventario()'), anterior);
-            console.log('PASS pacote real PWA 1.14 → 1.17: espera, ativação, migração v5 → v6 e recarga offline sem alteração da base');
+            const critico = anterior.ferramentas.find(f => f.qtd_atual <= f.qtd_minima);
+            await conferirEntregaCompra(`.alerta-estoque button[aria-label="Gerar solicitação para ${critico.codigo}"]`, critico.codigo, critico.nome);
+            assert.deepEqual(await run('DB.lerInventario()'), anterior);
+            console.log('PASS pacote real PWA 1.14 → 1.19: espera, ativação, migração v5 → v6 e recarga offline sem alteração da base');
         }
         if (arquivoOffline) {
             await call('Network.enable');
@@ -621,7 +729,6 @@ try {
             document.getElementById('mov-ferramenta').value = '${id}';
             document.getElementById('mov-quantidade').value = '1';
             document.getElementById('mov-responsavel').value = 'QA';
-            document.getElementById('mov-referencia').value = 'ENVIO-PREMATURO';
             await navegarPara('dashboard');
             const carregar = navegarPara('movimentos');
             const ativoNoEnvio = Boolean(App.pageControllers.movimentos);
@@ -669,7 +776,7 @@ try {
     } else if (!process.argv.includes('--operational-only')) {
         await testarAcessibilidade();
     }
-    if (!process.argv.some(arg => ['--pilot-only', '--accessibility-only', '--industrial-only', '--pastilha-only', '--pastilha-ui-only', '--pastilha-offline-only', '--pastilha-pwa-offline-only', '--pastilha-bi-only'].includes(arg))) {
+    if (!process.argv.some(arg => ['--solicitacao-only', '--pilot-only', '--accessibility-only', '--industrial-only', '--pastilha-only', '--pastilha-ui-only', '--pastilha-offline-only', '--pastilha-pwa-offline-only', '--pastilha-bi-only'].includes(arg))) {
         await navigate(page, 9);
         assert.equal(await run('DB.lerInventario().then(d => d.movimentos.length)'), 0);
         assert.equal(await run('DB.listarFerramentas().then(f => f.find(f => f.codigo === "INS-001").qtd_atual)'), 24);
@@ -747,13 +854,14 @@ try {
         await set('mov-ferramenta', String(id), 'change');
         await set('mov-quantidade', '1');
         await set('mov-responsavel', 'Cacá');
-        await set('mov-referencia', 'QA-ENTRADA-01');
+        assert.equal(await run('document.getElementById("mov-referencia")'), null);
         await set('mov-maquina', 'Ocultar na entrada');
         await set('mov-retorno', '2026-12-15');
         await click('input[name=mov-tipo][value=entrada]');
         await click('#btn-registrar-mov');
         await waitFor(`DB.obterFerramenta(${id}).then(f => f.qtd_atual === 1)`, 'entry commit');
         const entry = await run('DB.listarMovimentos(1).then(ms => ms[0])');
+        assert.equal(entry.referencia, undefined);
         assert.equal(entry.maquina_destino, '');
         assert.equal(entry.previsao_retorno, '');
         assert.ok(Number(await text('#badge-alertas')) >= 1);

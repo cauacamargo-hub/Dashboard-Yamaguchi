@@ -183,7 +183,7 @@
           <div class="panel-header">
             <h2 class="panel-title" id="estoque-alertas-title"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>Alertas de Estoque Baixo</h2>
           </div>
-          <div class="panel-body" id="alertas-list" style="max-height:280px;overflow-y:auto;"></div>
+          <div class="panel-body" id="alertas-list" tabindex="-1" style="max-height:280px;overflow-y:auto;"></div>
         </div>
         <div class="panel">
           <div class="panel-header">
@@ -326,11 +326,6 @@
               <div class="form-group mb-16">
                 <label class="form-label" for="mov-obs">Observações</label>
                 <textarea class="form-control" id="mov-obs" rows="2" placeholder="Opcional..."></textarea>
-              </div>
-              <div class="form-group">
-                <label class="form-label" for="mov-referencia">Referência da operação</label>
-                <input class="form-control" id="mov-referencia" maxlength="80" required aria-describedby="mov-referencia-dica"/>
-                <div class="form-hint" id="mov-referencia-dica">Use uma referência única da ficha ou ordem. Em caso de reenvio, use a mesma referência.</div>
               </div>
               <button type="submit" class="btn btn-danger w-full" id="btn-registrar-mov">
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
@@ -685,11 +680,7 @@
         <label class="form-label" for="pastilha-responsavel">Responsável pela devolução</label>
         <input class="form-control" id="pastilha-responsavel" maxlength="100" required/>
       </div>
-      <div class="form-group mb-16">
-        <label class="form-label" for="pastilha-referencia">Referência única da operação</label>
-        <input class="form-control" id="pastilha-referencia" maxlength="80" required/>
-        <p class="form-hint" id="pastilha-dica-etiqueta" hidden></p>
-      </div>
+      <p class="form-hint mb-16" id="pastilha-dica-etiqueta" hidden></p>
       <div class="form-group mb-16">
         <label class="form-label" for="pastilha-observacao" id="pastilha-observacao-label">Observação</label>
         <textarea class="form-control" id="pastilha-observacao" rows="2" maxlength="500"></textarea>
@@ -724,6 +715,21 @@
       <button type="submit" class="btn btn-primary" id="pastilha-salvar">Registrar devolução</button>
     </div>
   </form>
+</dialog>
+
+<dialog class="modal-overlay" id="modal-solicitacao-compra" aria-labelledby="solicitacao-compra-titulo">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title" id="solicitacao-compra-titulo">Formulário de Solicitação de Compra</h2>
+    </div>
+    <div class="modal-body" id="solicitacao-compra-texto" tabindex="0"></div>
+    <div class="modal-footer">
+      <p id="solicitacao-compra-status" role="status"></p>
+      <button type="button" class="btn btn-ghost" id="solicitacao-compra-copiar">Copiar texto</button>
+      <button type="button" class="btn btn-primary" id="solicitacao-compra-imprimir">Imprimir</button>
+      <form method="dialog"><button class="btn btn-ghost" autofocus>Fechar</button></form>
+    </div>
+  </div>
 </dialog>
 
 <!-- ========== MODAL: CONFIRMAÇÃO ========== -->

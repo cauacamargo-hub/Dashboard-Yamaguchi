@@ -233,7 +233,9 @@ let salvandoPastilha = false;
 
 function abrirDevolucaoPastilha(saida, ferramenta, revisao, etiqueta) {
     if (modalPastilha.open || salvandoPastilha || !Acesso.podeGravar()) return;
-    devolucaoPastilha = { saida, ferramenta, revisao, etiqueta, sessao: Acesso.sessao() };
+    const identificador = Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, '0')).join('');
+    const referencia = `P-${identificador.toUpperCase()}`;
+    devolucaoPastilha = { saida, ferramenta, revisao, etiqueta, referencia, sessao: Acesso.sessao() };
     formPastilha.reset();
     campoPastilha('atribuicao').open = false;
     campoPastilha('arestas').replaceChildren();
@@ -279,7 +281,7 @@ function renumerarArestasPastilha() {
 }
 
 function atualizarDevolucaoPastilha() {
-    const { saida, ferramenta, etiqueta } = devolucaoPastilha;
+    const { saida, ferramenta, etiqueta, referencia } = devolucaoPastilha;
     const condicao = campoPastilha('condicao').value;
     const quantidade = campoPastilha('quantidade');
     const unidade = ferramenta.unidade === 'un';
@@ -308,10 +310,8 @@ function atualizarDevolucaoPastilha() {
     campoPastilha('observacao-label').textContent = condicao === 'quebrada' ? 'Observação (obrigatória)' : 'Observação';
     const dica = campoPastilha('dica-etiqueta');
     dica.hidden = !reutilizar;
-    const referencia = normalizarReferencia(campoPastilha('referencia').value);
     dica.textContent = etiqueta ? `Mantenha a etiqueta ${etiqueta} com a pastilha.`
-        : referencia ? `Identifique a pastilha ou o porta-pastilha com a etiqueta ${referencia}.`
-            : 'Use a referência desta devolução para etiquetar a pastilha ou o porta-pastilha.';
+        : `Após registrar, identifique a pastilha ou o porta-pastilha com a etiqueta ${referencia}.`;
     const qtd = quantidade.valueAsNumber;
     const previa = Number.isSafeInteger(qtd) && qtd > 0 && qtd <= saida.quantidade && condicao
         ? `Volta ao estoque: ${condicao === 'reutilizavel' ? qtd : 0} · Restam em aberto: ${saida.quantidade - qtd}`
@@ -340,7 +340,7 @@ modalPastilha.addEventListener('close', () => {
 formPastilha.addEventListener('submit', async evento => {
     evento.preventDefault();
     if (!modalPastilha.open || salvandoPastilha || !Acesso.podeGravar()) return;
-    const { saida, ferramenta, revisao, sessao } = devolucaoPastilha;
+    const { saida, ferramenta, revisao, etiqueta, referencia, sessao } = devolucaoPastilha;
     if (sessao !== Acesso.sessao()) return;
     const responsavel = campoPastilha('responsavel').value.trim();
     const controle_pastilha = { unidade: ferramenta.unidade, condicao: campoPastilha('condicao').value };
@@ -363,11 +363,15 @@ formPastilha.addEventListener('submit', async evento => {
         await DB.adicionarMovimento({
             ferramenta_id: ferramenta.id, tipo: 'entrada', saida_id: saida.id,
             quantidade: campoPastilha('quantidade').valueAsNumber, responsavel,
-            observacoes: campoPastilha('observacao').value.trim(), referencia: campoPastilha('referencia').value,
+            observacoes: campoPastilha('observacao').value.trim(), referencia,
             controle_pastilha,
         }, { ferramentaOriginal: ferramenta, revisao });
         modalPastilha.close();
-        if (sessao === Acesso.sessao()) mostrarToast('Devolução de pastilha registrada.', 'success');
+        if (sessao === Acesso.sessao()) {
+            const etiquetaConfirmada = controle_pastilha.condicao === 'reutilizavel' && ferramenta.unidade === 'un'
+                ? ` Etiqueta ${etiqueta ?? referencia}.` : '';
+            mostrarToast(`Devolução de pastilha registrada.${etiquetaConfirmada}`, 'success');
+        }
         await inventarioAlterado();
     } catch (erro) {
         if (modalPastilha.open) {

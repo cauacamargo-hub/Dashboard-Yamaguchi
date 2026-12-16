@@ -274,7 +274,7 @@ const TelaAcesso = (() => {
     }
 
     function fecharAcoes() {
-        for (const id of ['modal-confirm', 'modal-input-texto', 'overlay-ferramenta', 'modal-pastilha']) {
+        for (const id of ['modal-confirm', 'modal-input-texto', 'overlay-ferramenta', 'modal-pastilha', 'modal-solicitacao-compra']) {
             if (el(id).open) el(id).close();
         }
     }

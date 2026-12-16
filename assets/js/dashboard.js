@@ -107,7 +107,7 @@ window.Dashboard = {
         const alertas = document.createDocumentFragment();
         criticos.forEach(f => {
             const alerta = document.createElement('div');
-            alerta.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border);';
+            alerta.className = 'alerta-estoque';
             alerta.innerHTML = `
                 <div>
                     <div style="font-weight:600;font-size:13px;"></div>
@@ -124,6 +124,13 @@ window.Dashboard = {
             estoque.firstElementChild.textContent = f.qtd_atual;
             estoque.firstElementChild.style.color = f.qtd_atual === 0 ? 'var(--danger)' : 'var(--warning)';
             estoque.lastElementChild.textContent = `mín: ${f.qtd_minima} ${f.unidade}`;
+            const botao = document.createElement('button');
+            botao.type = 'button';
+            botao.className = 'btn btn-ghost btn-sm';
+            botao.textContent = 'Gerar solicitação';
+            botao.setAttribute('aria-label', `Gerar solicitação para ${f.codigo || f.nome || 'a ferramenta do alerta'}`);
+            botao.addEventListener('click', () => abrirSolicitacaoCompra(f, botao));
+            alerta.appendChild(botao);
             alertas.appendChild(alerta);
         });
         container.replaceChildren(alertas);
@@ -269,3 +276,98 @@ window.Dashboard = {
         });
     }
 };
+
+const solicitacaoCompra = document.getElementById('modal-solicitacao-compra');
+const textoSolicitacaoCompra = document.getElementById('solicitacao-compra-texto');
+const statusSolicitacaoCompra = document.getElementById('solicitacao-compra-status');
+let solicitacaoEmLeitura = false;
+let origemSolicitacaoCompra;
+
+async function abrirSolicitacaoCompra(alerta, botao) {
+    const sessao = Acesso.sessao();
+    const carregamento = App.carregamento;
+    const telaAtiva = () => sessao === Acesso.sessao() && App.paginaAtual === 'dashboard';
+    if (sessao?.papel !== 'encarregado' || !telaAtiva() || solicitacaoEmLeitura || solicitacaoCompra.open) return;
+
+    solicitacaoEmLeitura = true;
+    try {
+        const item = await DB.obterFerramenta(alerta.id);
+        if (!telaAtiva()) return;
+
+        const atual = item?.qtd_atual;
+        const minima = item?.qtd_minima;
+        const saldosValidos = [atual, minima].every(valor => Number.isSafeInteger(valor) && valor >= 0);
+        if (!item || item.data_cadastro !== alerta.data_cadastro || (saldosValidos && atual > minima)) {
+            mostrarToast('A ferramenta ou seu saldo mudou. Confira os alertas atualizados.', 'warning');
+            await Dashboard.carregar();
+            return;
+        }
+
+        const texto = valor => typeof valor === 'string' ? valor.trim() : '';
+        const codigo = texto(item.codigo);
+        const nome = texto(item.nome);
+        const faltantes = [!codigo && 'Código', !nome && 'Nome'].filter(Boolean);
+        if (faltantes.length) {
+            mostrarToast(`Confira ${faltantes.join(' e ')} no cadastro para gerar a solicitação.`, 'error');
+            return;
+        }
+
+        if (!saldosValidos) {
+            mostrarToast('Confira a Qtd Atual e a Qtd Mínima no cadastro para gerar a solicitação.', 'error');
+            return;
+        }
+        if (App.carregamento !== carregamento || !botao.isConnected) return;
+
+        const unidade = texto(item.unidade);
+        const sufixo = unidade ? ` ${unidade}` : '';
+        const linhas = [`Código: ${codigo}`, `Nome: ${nome}`, `Qtd Atual: ${atual}${sufixo}`, `Qtd Mínima: ${minima}${sufixo}`];
+        const fornecedor = texto(item.fornecedor);
+        if (fornecedor) linhas.push(`Fornecedor cadastrado: ${fornecedor}`);
+
+        textoSolicitacaoCompra.textContent = linhas.join('\n');
+        statusSolicitacaoCompra.textContent = '';
+        origemSolicitacaoCompra = botao;
+        solicitacaoCompra.showModal();
+    } catch (erro) {
+        if (telaAtiva()) mostrarErroGranular(erro, 'solicitação de compra');
+    } finally {
+        solicitacaoEmLeitura = false;
+    }
+}
+
+document.getElementById('solicitacao-compra-copiar').addEventListener('click', async () => {
+    if (!solicitacaoCompra.open) return;
+    const origem = origemSolicitacaoCompra;
+    const titulo = document.getElementById('solicitacao-compra-titulo');
+    try {
+        await navigator.clipboard.writeText(`${titulo.textContent}\n\n${textoSolicitacaoCompra.textContent}`);
+        if (solicitacaoCompra.open && origem === origemSolicitacaoCompra) {
+            statusSolicitacaoCompra.textContent = 'Texto copiado.';
+        }
+    } catch {
+        if (!solicitacaoCompra.open || origem !== origemSolicitacaoCompra) return;
+        textoSolicitacaoCompra.focus();
+        const selecao = window.getSelection();
+        const intervalo = document.createRange();
+        intervalo.setStartBefore(titulo);
+        intervalo.setEndAfter(textoSolicitacaoCompra);
+        selecao.removeAllRanges();
+        selecao.addRange(intervalo);
+        statusSolicitacaoCompra.textContent = 'Use o comando de copiar do navegador para copiar o texto selecionado.';
+    }
+});
+
+document.getElementById('solicitacao-compra-imprimir').addEventListener('click', () => {
+    if (solicitacaoCompra.open) window.print();
+});
+
+solicitacaoCompra.addEventListener('close', () => {
+    if (solicitacaoCompra.open) return;
+    textoSolicitacaoCompra.textContent = '';
+    statusSolicitacaoCompra.textContent = '';
+    if (Acesso.sessao()?.papel === 'encarregado' && App.paginaAtual === 'dashboard') {
+        const destino = origemSolicitacaoCompra?.isConnected ? origemSolicitacaoCompra : document.getElementById('alertas-list');
+        destino.focus();
+    }
+    origemSolicitacaoCompra = null;
+});
