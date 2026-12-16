@@ -5,11 +5,13 @@ YAMAGUCHI DASHBOARD — GUIA RÁPIDO DO PILOTO
    Use o mesmo posto, navegador, perfil e caminho de arquivo durante o piloto.
    Depois de extraído, o painel funciona sem internet.
 
-   O administrador configura o painel no posto. Escolha Configurar instalação.
-   Se já houver um Backup JSON, escolha Restaurar backup. Defina a senha do
-   administrador com pelo menos 12 caracteres e guarde o código de recuperação
-   fora do posto. Se for usar uma base inicial, entre como Encarregado, importe
-   o JSON em Relatórios e confira saldos e histórico antes do primeiro turno.
+   Na primeira abertura, escolha Configurar instalação ou, se já tiver o JSON
+   da base inicial, Restaurar backup. Defina a senha do administrador com pelo
+   menos 12 caracteres e guarde o código de recuperação fora do posto. Entre
+   como Encarregado para trabalhar com a base.
+
+   Para usar a PWA, mantenha o mesmo endereço e perfil. A primeira abertura
+   precisa do servidor acessível para guardar o pacote local.
 
 2. Usar os perfis
    Encarregado: entra sem senha. Com o prazo ativo, cadastra ferramentas com
@@ -20,26 +22,79 @@ YAMAGUCHI DASHBOARD — GUIA RÁPIDO DO PILOTO
    Administrador: use a senha para gerenciar o prazo do encarregado, corrigir o
    relógio ou alterar a senha administrativa.
 
-   Use Reposição em Movimentos para compras. Em Em Uso, escolha a retirada e
-   informe a quantidade devolvida e a referência. Use uma referência única
-   por operação. Após interrupção, procure essa referência em Relatórios e,
-   se precisar reenviar, use a mesma referência. Ajustar a quantidade no
-   cadastro exige responsável e motivo e gera um registro em Relatórios.
+   Use Reposição em Movimentos para compras. Para devolver, abra Em Uso e
+   selecione a retirada certa. Ajustar a quantidade no cadastro exige
+   responsável e motivo e gera um registro em Relatórios.
 
-3. Fazer e restaurar backup
-   Em Relatórios, clique em Backup JSON, confira o download e guarde uma cópia
-   datada fora do computador do painel. Faça isso ao fim do turno e antes de
-   mudar de navegador, perfil ou pasta. O CSV serve para consulta em planilha.
-   Para recuperar estoque e histórico, use o JSON.
+3. Retirar e devolver Pastilhas
+   [ ] Em Ferramentas, cadastre como Inserto em Unidade (un) e informe quantas
+       pontas podem ser usadas. Confira o modelo antes de preencher a contagem.
+   [ ] Em Movimentos, registre Saída e indique a origem. Use Nova, confirmada
+       sem uso quando tiver essa confirmação. Use Sem histórico quando a origem
+       for desconhecida. Para reuso, escolha Reutilização com etiqueta e
+       selecione a etiqueta que está fisicamente com aquela pastilha.
+   [ ] Em Em Uso, abra Devolver na retirada certa e informe condição, quantidade,
+       responsável e referência. Registre condições diferentes em devoluções
+       parciais separadas. Confira Volta ao estoque e Restam em aberto.
 
-   Com o Encarregado ativo, abra Relatórios → Importar e confira as
-   contagens. Se já houver dados no painel, baixe o backup atual, use Conferir
-   arquivo salvo e selecione essa cópia. A restauração substitui o estoque e
-   o histórico depois da conferência.
-   Confira a base após a operação. Perfis, senhas e prazos pertencem à
-   instalação e não fazem parte do JSON.
+       Reutilizável     Volta ao estoque. Para pastilhas em unidades, identifique
+                        a pastilha ou o porta-pastilha com a referência da
+                        primeira devolução e mantenha a etiqueta nos próximos
+                        reusos.
+       Desgaste         Encerra a devolução sem aumentar o estoque. Separe a
+                        pastilha esgotada para descarte.
+       Quebrada/lascada Exige observação. Encerra a devolução sem aumentar
+                        o estoque. Separe a pastilha para descarte.
 
-4. Vencimento e renovação
+   Para apontar a usinagem, registre uma pastilha por vez. Informe o operador
+   quando conhecido, as peças feitas desde o último apontamento e o estado
+   da aresta. Zero é uma contagem. Deixe em branco se não souber.
+
+   Use uma referência única por retirada, reposição ou devolução de Pastilha.
+   A etiqueta física identifica a unidade reutilizável. A referência identifica
+   a operação. Depois de uma interrupção, procure a referência em Relatórios.
+   Se precisar reenviar a mesma operação, use a mesma referência.
+
+4. Checklist de atualização e conferência no posto
+   [ ] Pause os lançamentos. Confirme posto, navegador, perfil e endereço
+       da PWA ou caminho do arquivo local.
+   [ ] Em Relatórios, baixe o Backup JSON. Confira que abre como JSON e guarde
+       uma cópia datada fora do posto. Anote saldos, retiradas em aberto,
+       etiquetas em estoque e referências recentes.
+   [ ] Atualize a pasta inteira. No modo PWA, publique o pacote completo no
+       mesmo endereço e abra com o servidor acessível. Feche todas as abas
+       e janelas instaladas do painel e reabra no mesmo perfil. Preserve
+       os dados do site. Esta entrega usa cache 1.17 e IndexedDB v6.
+   [ ] Faça uma recarga sem rede no posto de teste. Confira que pode entrar
+       como Encarregado e abrir Em Uso e Analytics → Desempenho de pastilhas.
+       Compare saldos, pendências e referências com a anotação anterior.
+   [ ] Conte as pastilhas utilizáveis e compare com Ferramentas. Confira as
+       retiradas em Em Uso e compare cada etiqueta física com a disponível
+       em Movimentos. Mantenha quebradas e esgotadas separadas do estoque
+       utilizável. Se houver divergência, pause as operações da ferramenta
+       até reconciliar o saldo, a retirada e a referência.
+
+5. Backup e restauração
+   [ ] Ao fim do turno e antes de atualizar ou trocar navegador, perfil ou
+       pasta, use Relatórios → Backup JSON. Confira o download e guarde a
+       cópia fora do posto. O CSV é para consulta. A recuperação usa JSON.
+   [ ] O painel lê JSON 1.0, 1.1 e 1.2. Ele exporta 1.2 quando há dados do
+       controle de Pastilhas e 1.1 nas demais bases.
+   [ ] Para recuperar, entre como Encarregado ativo no destino e escolha
+       Relatórios → Importar. Confira nome, data e contagens do arquivo.
+       Se o destino já tiver dados, clique em Baixar backup atual e depois
+       Conferir arquivo salvo. Selecione a salvaguarda recém-baixada. Se a
+       base tiver mudado, baixe e confira uma nova salvaguarda.
+   [ ] Confirme a substituição apenas após a conferência. Reabra o painel e
+       valide saldo, histórico, pendências e etiquetas. A restauração troca
+       o estoque e o histórico do destino. Senhas, código de recuperação e
+       prazo permanecem na instalação.
+
+   Para voltar ao pacote anterior, use o backup anterior à atualização em
+   outro perfil. Guarde o backup 1.2 para recuperar os lançamentos mais
+   recentes em uma instalação compatível.
+
+6. Vencimento e renovação
    O primeiro acesso do encarregado inicia 30 dias, salvo se o administrador já
    tiver ativado ou encerrado o período. Ao vencer ou ser encerrado, o encarregado
    pode continuar consultando e exportando CSV e JSON. As gravações ficam bloqueadas.

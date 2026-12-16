@@ -4,16 +4,18 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { connect, entrarComoEncarregado, until } from './chromium-driver.mjs';
 
-const [navegadorOrigem, navegadorDestino] = process.argv.slice(2);
+const [navegadorOrigem, navegadorDestino, formato = '1.1'] = process.argv.slice(2);
 if (!navegadorOrigem || !navegadorDestino) {
     throw new Error('Informe os executáveis dos navegadores de origem e destino.');
 }
 
-const raiz = await realpath(await mkdtemp(join(tmpdir(), 'yamaguchi-recuperacao-')));
+assert.ok(['1.0', '1.1', '1.2'].includes(formato), 'Informe uma versão JSON entre 1.0, 1.1 e 1.2.');
+const temporarios = await realpath(tmpdir());
+const raiz = await realpath(await mkdtemp(join(temporarios, 'yamaguchi-recuperacao-')));
 const origem = join(raiz, 'perfil-origem');
 const destino = join(raiz, 'perfil-destino');
 const arquivos = join(raiz, 'backups-fora-dos-perfis');
@@ -55,7 +57,7 @@ async function iniciarPerfil(executavel, perfil) {
         }
         assert.ok(resposta.ok, 'O navegador deve abrir a aba no perfil temporário.');
         return resposta.json();
-    }, 'navegador de teste');
+    }, 'navegador de teste', 45_000);
     sessao.cliente = await connect(aba);
     await sessao.cliente.call('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: arquivos });
     await sessao.cliente.call('Network.enable');
@@ -110,10 +112,20 @@ async function abrirRelatorios(cliente, movimentos) {
         'relatório carregado');
 }
 
-async function arquivoBaixado(prefixo) {
-    const nome = await until(async () => (await readdir(arquivos)).find(arquivo =>
-        arquivo.startsWith(prefixo) && arquivo.endsWith('.json')), 'download do backup');
-    return join(arquivos, nome);
+async function arquivoBaixado(prefixo, anteriores = []) {
+    return until(async () => {
+        for (const nome of await readdir(arquivos)) {
+            if (!nome.startsWith(prefixo) || !nome.endsWith('.json') || anteriores.includes(nome)) continue;
+            const caminho = join(arquivos, nome);
+            try {
+                JSON.parse(await readFile(caminho, 'utf8'));
+                return caminho;
+            } catch (erro) {
+                if (!(erro instanceof SyntaxError) && !['ENOENT', 'EBUSY'].includes(erro.code)) throw erro;
+            }
+        }
+        return null;
+    }, 'download completo do backup');
 }
 
 async function selecionarBackup(cliente, arquivo, selector = '#input-importar') {
@@ -129,11 +141,12 @@ async function confirmarRestauracao(cliente, arquivo) {
     if (await cliente.evaluate('!document.getElementById("confirm-backup").hidden')) {
         const anteriores = await readdir(arquivos);
         await clicar(cliente, '#confirm-backup');
-        const nome = await until(async () => (await readdir(arquivos)).find(n =>
-            n.startsWith('yamaguchi_antes_restauracao_') && n.endsWith('.json') && !anteriores.includes(n)),
-        'novo download da salvaguarda');
-        await selecionarBackup(cliente, join(arquivos, nome), '#confirm-backup-verificado');
-        await esperar(cliente, '!document.getElementById("confirm-btn").disabled', 'salvaguarda conferida');
+        const salvaguarda = await arquivoBaixado('yamaguchi_antes_restauracao_', anteriores);
+        await selecionarBackup(cliente, salvaguarda, '#confirm-backup-verificado');
+        await esperar(cliente, '!document.getElementById("confirm-btn").disabled', 'salvaguarda conferida').catch(async erro => {
+            const aviso = await cliente.evaluate('document.getElementById("confirm-backup-status").textContent');
+            throw new Error(`A salvaguarda baixada não liberou a restauração. ${aviso}`, { cause: erro });
+        });
     }
     await clicar(cliente, '#confirm-btn');
     await esperar(cliente, '!document.getElementById("btn-importar-json").disabled', 'fim da restauração');
@@ -187,31 +200,65 @@ try {
         });
         const { revisao } = await DB.prepararRestauracao();
         await DB.importarDados({ ...base, ferramentas, movimentos }, { revisao, copiaConfirmada: true });
-        await DB.adicionarMovimento({
+        if (${JSON.stringify(formato)} === '1.0') {
+            const copia = await DB.prepararRestauracao();
+            const ultimo = {
+                ...movimentos.at(-1), id: 5001, quantidade: 3,
+                data_movimento: '2026-12-14T12:00:00.000Z', responsavel: 'Operador QA',
+            };
+            await DB.importarDados({
+                ...base, versao: '1.0', ferramentas: [{ ...ferramenta, qtd_atual: 15 }, ...ferramentas.slice(1)],
+                movimentos: [...movimentos, ultimo],
+            }, { revisao: copia.revisao, copiaConfirmada: true });
+        } else await DB.adicionarMovimento({
             ferramenta_id: 100, tipo: 'saida', quantidade: 3, responsavel: 'Operador QA',
             maquina_destino: 'CNC 1', previsao_retorno: '2026-12-23',
             observacoes: 'Movimento gravado antes do backup',
         });
+        if (${JSON.stringify(formato)} === '1.2') {
+            const ferramenta_id = await DB.adicionarFerramenta({
+                ...DEMO_FERRAMENTAS[0], codigo: 'QA-PASTILHA-REC', qtd_atual: 4, arestas_por_pastilha: 2,
+            });
+            const mover = (dados, controle) => DB.adicionarMovimento({
+                ferramenta_id, quantidade: 1, responsavel: 'QA recuperação', ...dados,
+                controle_pastilha: { unidade: 'un', ...controle },
+            });
+            const saida_id = await mover({ tipo: 'saida', quantidade: 3, referencia: 'REC-SAIDA' }, { origem: 'nova' });
+            await mover({ tipo: 'entrada', saida_id, referencia: 'REC-ETIQUETA' }, {
+                condicao: 'reutilizavel', operador: 'Ana QA', arestas: [{ fim: 'desgaste', pecas_usinadas: 12 }],
+            });
+            await mover({ tipo: 'entrada', saida_id, referencia: 'REC-QUEBRA', observacoes: 'Lascada no ensaio' }, {
+                condicao: 'quebrada', operador: 'Ana QA', arestas: [{ fim: 'quebra', pecas_usinadas: 6 }],
+            });
+        }
     })()`);
     const esperado = await inventario(fonte);
     assert.equal(esperado.ferramentas[0].qtd_atual, 15);
-    assert.equal(esperado.movimentos.length, 5001);
-    await abrirRelatorios(fonte, 5001);
+    const total = formato === '1.2' ? 5004 : 5001;
+    assert.equal(esperado.movimentos.length, total);
+    await abrirRelatorios(fonte, total);
     await clicar(fonte, '#btn-exportar-json');
-    const copia = await arquivoBaixado('yamaguchi_backup_');
-    const bytes = await readFile(copia);
-    const { ferramentas, movimentos, versao, exportado_em } = JSON.parse(bytes);
-    assert.equal(versao, '1.1');
+    const baixado = await arquivoBaixado('yamaguchi_backup_');
+    const exportado = JSON.parse(await readFile(baixado));
+    const { ferramentas, movimentos, versao, exportado_em } = exportado;
+    assert.equal(versao, formato === '1.2' ? '1.2' : '1.1');
     assert.ok(Number.isFinite(Date.parse(exportado_em)));
     assert.deepEqual({ ferramentas, movimentos }, esperado);
+    let copia = baixado;
+    if (formato === '1.0') {
+        assert.ok(movimentos.every(m => m.natureza === undefined && m.controle_pastilha === undefined));
+        copia = join(arquivos, 'fixture-legada-1.0.json');
+        await writeFile(copia, JSON.stringify({ ...exportado, versao: '1.0' }));
+    }
+    const bytes = await readFile(copia);
     const hash = somarHash(bytes);
-    console.log('PASS JSON baixado sem rede, com 3 ferramentas e 5.001 movimentos, igual ao inventário exportado');
+    console.log(`PASS inventário baixado sem rede: ${ferramentas.length} ferramentas, ${total} movimentos, recuperação em JSON ${formato}`);
 
     await fonte.evaluate(`DB.adicionarMovimento({
         ferramenta_id: 100, tipo: 'entrada', quantidade: 2, responsavel: 'QA posterior',
         observacoes: 'Registrado depois do backup',
     })`);
-    assert.equal((await inventario(fonte)).movimentos.length, 5002);
+    assert.equal((await inventario(fonte)).movimentos.length, total + 1);
     assert.equal(somarHash(await readFile(copia)), hash);
     assert.deepEqual(emissor.cliente.exceptions, []);
     await fecharPerfil(emissor);
@@ -311,6 +358,24 @@ try {
     assert.deepEqual(await inventario(con), baseAnterior);
     await confirmarRestauracao(con, copia);
     assert.deepEqual(await inventario(con), esperado);
+    if (formato === '1.2') {
+        const controle = await con.evaluate(`(async () => {
+            const { ferramentas, movimentos } = await DB.lerInventario();
+            const f = ferramentas.find(f => f.codigo === 'QA-PASTILHA-REC');
+            const abertura = calcularSaidasAbertas(movimentos).find(m => m.ferramenta_id === f.id);
+            const disponiveis = [...reconstituirPastilhas(movimentos).reutilizaveis];
+            const [id, { etiqueta }] = disponiveis.find(([, dado]) => dado.ferramenta_id === f.id);
+            const [grupo] = BI.agruparEventosPastilhas(BI.calcularMetricasBI(ferramentas, movimentos).eventos_pastilhas);
+            await DB.adicionarMovimento({
+                ferramenta_id: f.id, tipo: 'saida', quantidade: 1, responsavel: 'QA destino',
+                controle_pastilha: { unidade: 'un', origem: 'reuso', devolucao_anterior_id: id },
+            });
+            return { saldo: f.qtd_atual, pendente: abertura.quantidade, etiqueta, media: grupo.ponta.media,
+                mediaVida: grupo.pastilha.media, saldoDepois: (await DB.obterFerramenta(f.id)).qtd_atual };
+        })()`);
+        assert.deepEqual(controle, { saldo: 2, pendente: 1, etiqueta: 'REC-ETIQUETA', media: 9, mediaVida: 6, saldoDepois: 1 });
+        console.log('PASS 1.2: saldo, pendência, métricas e reemissão da etiqueta restaurada em outro navegador');
+    }
     const novoId = await con.evaluate(`(async () => {
         const { id, ...ferramenta } = await DB.obterFerramenta(100);
         return DB.adicionarFerramenta({ ...ferramenta, codigo: 'QA-DEPOIS-DA-RECUPERACAO' });
@@ -320,6 +385,9 @@ try {
     console.log('PASS retorno à base anterior, segunda restauração e cadastro posterior sem reutilizar o ID do item excluído');
 } finally {
     await Promise.all([...processos].map(fecharPerfil));
+    assert.equal(await realpath(raiz), raiz);
+    assert.equal(dirname(raiz), temporarios);
+    assert.ok(basename(raiz).startsWith('yamaguchi-recuperacao-'));
     await rm(raiz, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 }).catch(erro => {
         console.warn(`Pasta temporária de teste: ${erro.message}`);
     });

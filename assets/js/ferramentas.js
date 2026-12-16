@@ -20,6 +20,7 @@ const camposFerramenta = {
     categoria: 'fer-categoria',
     tipo: 'fer-tipo',
     unidade: 'fer-unidade',
+    arestas_por_pastilha: 'fer-arestas',
     qtd_minima: 'fer-qtd-min',
     qtd_atual: 'fer-qtd-atual',
     fornecedor: 'fer-fornecedor',
@@ -32,6 +33,18 @@ function lerFormularioFerramenta() {
         [campo, document.getElementById(id).value]
     ));
 }
+
+function atualizarCampoArestas() {
+    const campos = lerFormularioFerramenta();
+    const arestas = document.getElementById('fer-arestas');
+    const visivel = campos.tipo === 'inserto' && campos.unidade === 'un';
+    document.getElementById('fer-grupo-arestas').hidden = !visivel;
+    arestas.disabled = !visivel;
+    arestas.required = visivel && !_ferramentaOriginal;
+}
+
+document.getElementById('fer-tipo').addEventListener('change', atualizarCampoArestas);
+document.getElementById('fer-unidade').addEventListener('change', atualizarCampoArestas);
 
 // Estado de paginação da tela de ferramentas
 const _fer = {
@@ -242,6 +255,7 @@ window.Ferramentas = {
                     document.getElementById(campoId).value = original[campo] ?? '';
                 }
             }
+            atualizarCampoArestas();
             _dadosOriginaisModal = lerFormularioFerramenta();
             overlay.showModal();
         } catch (err) {
@@ -278,8 +292,21 @@ window.Ferramentas = {
         const atual = lerFormularioFerramenta();
         const original = _ferramentaOriginal;
         const mudou = campo => !original || atual[campo] !== _dadosOriginaisModal[campo];
+        const configuravel = atual.tipo === 'inserto' && atual.unidade === 'un';
+        if (atual.tipo === 'inserto' && atual.unidade && !configuravel && (mudou('tipo') || mudou('unidade'))) {
+            mostrarToast('Cadastre pastilhas em unidades (un).', 'warning');
+            document.getElementById('fer-unidade').focus();
+            return;
+        }
+        const arestas = configuravel && atual.arestas_por_pastilha !== '' ? Number(atual.arestas_por_pastilha) : undefined;
+        if ((configuravel && !original && arestas === undefined)
+            || (arestas !== undefined && (!Number.isSafeInteger(arestas) || arestas < 1))) {
+            mostrarToast('Informe um número inteiro positivo de pontas utilizáveis.', 'warning');
+            return;
+        }
         const dados = {
             ...atual,
+            arestas_por_pastilha: arestas,
             codigo: atual.codigo.trim().toUpperCase(),
             nome: atual.nome.trim(),
             qtd_minima: Number(atual.qtd_minima),
@@ -319,6 +346,7 @@ window.Ferramentas = {
         try {
             if (original) {
                 const alteracoes = Object.fromEntries(Object.entries(dados).filter(([campo]) => mudou(campo)));
+                if (arestas !== original.arestas_por_pastilha) alteracoes.arestas_por_pastilha = arestas;
                 let ajuste;
                 if (mudou('qtd_atual') && dados.qtd_atual !== original.qtd_atual) {
                     const responsavel = await solicitarTexto('Responsável pelo ajuste', 'Informe quem conferiu o estoque.');
@@ -330,6 +358,7 @@ window.Ferramentas = {
                 }
                 await DB.atualizarFerramenta(original, alteracoes, ajuste);
             } else {
+                if (arestas === undefined) delete dados.arestas_por_pastilha;
                 await DB.adicionarFerramenta(dados);
             }
 

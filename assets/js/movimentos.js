@@ -10,19 +10,23 @@
  */
 
 window.Movimentos = {
+    etiquetas: new Map(),
 
     /** Carrega e renderiza a página de movimentos */
     async carregar() {
         const vigente = iniciarCarregamento('movimentos');
         try {
-            const [ferramentas, movimentos] = await Promise.all([
-                DB.listarFerramentas(),
-                DB.listarMovimentos(15)
-            ]);
+            const { ferramentas, movimentos, revisao } = await DB.lerInventario(true);
             if (!vigente()) return;
+            this.revisao = revisao;
+            this.etiquetas = new Map();
+            for (const [id, { ferramenta_id, etiqueta }] of reconstituirPastilhas(movimentos).reutilizaveis) {
+                if (!this.etiquetas.has(ferramenta_id)) this.etiquetas.set(ferramenta_id, []);
+                this.etiquetas.get(ferramenta_id).push({ id, etiqueta });
+            }
             this.popularSelectFerramentas(ferramentas);
             this.atualizarTipo();
-            this.renderizarUltimos(movimentos);
+            this.renderizarUltimos(movimentos.slice(0, 15));
             this.registrarEventos();
         } catch (err) {
             if (vigente()) mostrarErroGranular(err, 'movimentos-carregar');
@@ -43,6 +47,7 @@ window.Movimentos = {
             opt.dataset.unidade = f.unidade;
             opt.dataset.minima = f.qtd_minima;
             opt.dataset.cadastro = f.data_cadastro;
+            opt.dataset.tipo = f.tipo;
             if (selecionada?.value === opt.value && selecionada.dataset.cadastro === opt.dataset.cadastro) {
                 opt.selected = true;
             }
@@ -60,7 +65,11 @@ window.Movimentos = {
 
         // Registra listeners com gerenciador robusto
         const listeners = [
-            { element: selFerramenta, event: 'change', handler: () => this.atualizarInfoEstoque() },
+            { element: selFerramenta, event: 'change', handler: () => {
+                document.getElementById('mov-pastilha-origem').value = 'sem_historico';
+                this.atualizarTipo();
+            } },
+            { element: document.getElementById('mov-pastilha-origem'), event: 'change', handler: () => this.atualizarTipo() },
             { element: btnLimpar, event: 'click', handler: () => {
                 form.reset();
                 this.atualizarTipo();
@@ -99,6 +108,37 @@ window.Movimentos = {
         valor.style.color = tipo === 'saida' ? cor : 'var(--primary)';
         valor.textContent = `${qtd} ${unidade}`;
         info.replaceChildren(tipo === 'saida' ? 'Disponível: ' : 'Estoque atual: ', valor);
+        if (tipo === 'saida' && opt.dataset.tipo === 'inserto') {
+            const reservadas = this.etiquetas.get(Number(sel.value))?.length ?? 0;
+            info.append(` · ${qtd - reservadas} ${unidade} sem etiqueta`);
+        }
+        if (tipo === 'entrada' && opt.dataset.tipo === 'inserto') info.append(' · Para devolver uma pastilha, use Em Uso.');
+    },
+
+    atualizarPastilha(saida, ocupado) {
+        const ferramenta = document.getElementById('mov-ferramenta').selectedOptions[0];
+        const origem = document.getElementById('mov-pastilha-origem');
+        const etiqueta = document.getElementById('mov-pastilha-etiqueta');
+        const quantidade = document.getElementById('mov-quantidade');
+        const ativa = saida && ferramenta?.dataset.tipo === 'inserto';
+        const unitario = ativa && ferramenta.dataset.unidade === 'un';
+        const etiquetas = this.etiquetas.get(Number(ferramenta?.value)) ?? [];
+        origem.options[1].disabled = !unitario;
+        origem.options[2].disabled = !unitario || (!etiquetas.length && origem.value !== 'reuso');
+        if (!ativa || origem.selectedOptions[0]?.disabled) origem.value = 'sem_historico';
+        const reuso = ativa && origem.value === 'reuso';
+        document.getElementById('mov-pastilha').hidden = !ativa;
+        document.getElementById('mov-pastilha-etiquetas').hidden = !reuso;
+        origem.disabled = ocupado || !ativa;
+        etiqueta.disabled = ocupado || !reuso;
+        etiqueta.required = reuso;
+        const anterior = etiqueta.selectedOptions[0];
+        etiqueta.replaceChildren(new Option('Selecione a etiqueta…', ''), ...etiquetas.map(item => {
+            const selecionada = reuso && anterior?.value === String(item.id) && anterior.textContent === item.etiqueta;
+            return new Option(item.etiqueta, item.id, false, selecionada);
+        }));
+        quantidade.readOnly = reuso;
+        if (reuso) quantidade.value = '1';
     },
 
     /** Atualiza o formulário de acordo com o tipo selecionado */
@@ -131,6 +171,7 @@ window.Movimentos = {
         }
 
         this.atualizarInfoEstoque();
+        this.atualizarPastilha(saida, ocupado);
     },
 
     /** Valida e registra o movimento no banco */
@@ -150,6 +191,12 @@ window.Movimentos = {
         const retorno     = tipo === 'saida' ? document.getElementById('mov-retorno').value : '';
         const obs         = document.getElementById('mov-obs').value.trim();
         const referencia  = document.getElementById('mov-referencia').value;
+        const pastilha = tipo === 'saida' && ferramenta?.dataset.tipo === 'inserto';
+        const origem = document.getElementById('mov-pastilha-origem').value;
+        const controle_pastilha = pastilha ? { unidade: ferramenta.dataset.unidade, origem } : undefined;
+        if (pastilha && origem === 'reuso') {
+            controle_pastilha.devolucao_anterior_id = Number(document.getElementById('mov-pastilha-etiqueta').value);
+        }
 
         // Validações rigorosas para evitar corrupção de dados
         if (!tipo) {
@@ -192,7 +239,8 @@ window.Movimentos = {
                 previsao_retorno: retorno,
                 observacoes:      obs,
                 referencia,
-            }, { ferramentaOriginal: { data_cadastro: ferramenta.dataset.cadastro } });
+                ...(pastilha && { controle_pastilha }),
+            }, { ferramentaOriginal: { data_cadastro: ferramenta.dataset.cadastro }, ...(pastilha && { revisao: this.revisao }) });
 
             const tipoLabel = tipo === 'entrada' ? 'Reposição' : 'Saída';
             mostrarToast(`${tipoLabel} registrada com sucesso!`, tipo === 'entrada' ? 'success' : 'info');
@@ -241,6 +289,13 @@ window.Movimentos = {
             ferramenta.firstElementChild.textContent = m.ferramenta_nome || '—';
             ferramenta.lastElementChild.textContent = m.ferramenta_codigo || '';
             preencherBadgeMovimento(tipo.firstElementChild, m);
+            const resumo = resumoDevolucaoPastilha(m);
+            if (resumo) {
+                const detalhe = document.createElement('div');
+                detalhe.className = 'form-hint';
+                detalhe.textContent = resumo;
+                tipo.append(detalhe);
+            }
             quantidade.textContent = m.quantidade;
             responsavel.textContent = m.responsavel || '—';
             maquina.textContent = m.maquina_destino || '—';

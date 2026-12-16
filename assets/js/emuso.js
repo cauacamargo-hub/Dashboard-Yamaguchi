@@ -19,12 +19,12 @@ window.EmUso = {
     async carregar() {
         const vigente = iniciarCarregamento('emuso');
         try {
-            const { ferramentas, movimentos } = await DB.lerInventario();
+            const { ferramentas, movimentos, revisao } = await DB.lerInventario(true);
             if (!vigente()) return;
 
             // Calcula quais saídas estão pendentes de devolução
             const emCampo = this.calcularEmCampo(movimentos);
-            this.renderizarTabela(emCampo, ferramentas, movimentos);
+            this.renderizarTabela(emCampo, ferramentas, movimentos, revisao);
             this.atualizarBadge(emCampo.length);
         } catch (err) {
             console.error('Erro ao carregar Em Uso:', err);
@@ -47,13 +47,14 @@ window.EmUso = {
      * @param {Array} emCampo - Saídas abertas calculadas
      * @param {Array} ferramentas - Lista completa de ferramentas (para referência)
      */
-    renderizarTabela(emCampo, ferramentas, movimentos) {
+    renderizarTabela(emCampo, ferramentas, movimentos, revisao) {
         const tbody = document.getElementById('emuso-tbody');
         const foco = tbody.contains(document.activeElement) ? document.activeElement.dataset.saidaId : null;
         const hoje = dataLocalISO();
         const atrasadas = emCampo.filter(m => m.previsao_retorno && m.previsao_retorno < hoje);
         const porId = new Map(ferramentas.map(f => [f.id, f]));
         const ultimosIds = new Map();
+        const { etiquetasPorRetirada } = reconstituirPastilhas(movimentos);
         for (const m of movimentos) {
             ultimosIds.set(m.ferramenta_id, Math.max(ultimosIds.get(m.ferramenta_id) || 0, m.id));
         }
@@ -141,7 +142,13 @@ window.EmUso = {
             const cadastro = porId.get(m.ferramenta_id);
             if (cadastro) {
                 botao.disabled = !Acesso.podeGravar();
-                botao.addEventListener('click', () => this.registrarDevolucao(m, cadastro, ultimosIds.get(cadastro.id)));
+                botao.addEventListener('click', () => {
+                    if (cadastro.tipo === 'inserto') {
+                        abrirDevolucaoPastilha(m, cadastro, revisao, etiquetasPorRetirada.get(m.id));
+                    } else {
+                        this.registrarDevolucao(m, cadastro, ultimosIds.get(cadastro.id));
+                    }
+                });
             } else {
                 botao.disabled = true;
                 botao.dataset.cadastroExcluido = '';
@@ -217,3 +224,159 @@ window.EmUso = {
         }
     }
 };
+
+const modalPastilha = document.getElementById('modal-pastilha');
+const formPastilha = document.getElementById('form-pastilha');
+const campoPastilha = nome => document.getElementById('pastilha-' + nome);
+let devolucaoPastilha;
+let salvandoPastilha = false;
+
+function abrirDevolucaoPastilha(saida, ferramenta, revisao, etiqueta) {
+    if (modalPastilha.open || salvandoPastilha || !Acesso.podeGravar()) return;
+    devolucaoPastilha = { saida, ferramenta, revisao, etiqueta, sessao: Acesso.sessao() };
+    formPastilha.reset();
+    campoPastilha('atribuicao').open = false;
+    campoPastilha('arestas').replaceChildren();
+    campoPastilha('erro').textContent = '';
+    campoPastilha('quantidade').value = '1';
+    campoPastilha('retirada').textContent =
+        `Retirada #${saida.id} · ${saida.ferramenta_nome} · ${saida.quantidade} ${ferramenta.unidade} em aberto`
+        + (etiqueta ? ` · Etiqueta ${etiqueta}` : '')
+        + (ferramenta.unidade !== 'un' ? '. Unidade legada. Apontamento por aresta indisponível.' : '');
+    atualizarDevolucaoPastilha();
+    modalPastilha.showModal();
+}
+
+function adicionarArestaPastilha() {
+    const lista = campoPastilha('arestas');
+    const linha = document.createElement('fieldset');
+    linha.className = 'form-group mb-16';
+    linha.innerHTML = `<legend class="form-label"></legend>
+      <label>Peças usinadas <input class="form-control" type="number" min="0" step="1" max="9007199254740991"/></label>
+      <label>Estado da aresta
+        <select class="form-control" required>
+          <option value="continua">Continua utilizável</option>
+          <option value="desgaste">Esgotada por desgaste</option>
+          <option value="quebra">Quebrou ou lascou</option>
+        </select>
+      </label>
+      <button type="button" class="btn btn-ghost">Remover aresta</button>`;
+    linha.querySelector('button').addEventListener('click', () => {
+        linha.remove();
+        renumerarArestasPastilha();
+        atualizarDevolucaoPastilha();
+        campoPastilha('adicionar-aresta').focus();
+    });
+    lista.append(linha);
+    renumerarArestasPastilha();
+    return linha;
+}
+
+function renumerarArestasPastilha() {
+    [...campoPastilha('arestas').children].forEach((linha, i) => {
+        linha.querySelector('legend').textContent = `Aresta apontada ${i + 1}`;
+    });
+}
+
+function atualizarDevolucaoPastilha() {
+    const { saida, ferramenta, etiqueta } = devolucaoPastilha;
+    const condicao = campoPastilha('condicao').value;
+    const quantidade = campoPastilha('quantidade');
+    const unidade = ferramenta.unidade === 'un';
+    const medicao = campoPastilha('medir');
+    if (condicao === 'desgaste' && medicao.value === 'sem_uso') medicao.value = '';
+    medicao.options[1].disabled = condicao === 'desgaste';
+    const medir = unidade && medicao.value === 'medir';
+    const reutilizar = unidade && condicao === 'reutilizavel';
+    const apontar = unidade && Boolean(medicao.value);
+    quantidade.max = reutilizar || apontar ? 1 : saida.quantidade;
+    quantidade.readOnly = reutilizar || apontar;
+    if (quantidade.readOnly) quantidade.value = '1';
+    campoPastilha('medicao').hidden = !unidade;
+    medicao.disabled = !unidade;
+    campoPastilha('apontamento').hidden = !medir;
+    campoPastilha('operador').disabled = campoPastilha('mesmo-operador').checked;
+    if (medir && !campoPastilha('arestas').children.length) adicionarArestaPastilha();
+    for (const linha of campoPastilha('arestas').children) {
+        const fim = linha.querySelector('select');
+        linha.disabled = !medir;
+        fim.options[2].disabled = condicao !== 'quebrada';
+        if (fim.value === 'quebra' && condicao !== 'quebrada') fim.value = 'continua';
+    }
+    campoPastilha('adicionar-aresta').disabled = !medir;
+    campoPastilha('observacao').required = condicao === 'quebrada';
+    campoPastilha('observacao-label').textContent = condicao === 'quebrada' ? 'Observação (obrigatória)' : 'Observação';
+    const dica = campoPastilha('dica-etiqueta');
+    dica.hidden = !reutilizar;
+    const referencia = normalizarReferencia(campoPastilha('referencia').value);
+    dica.textContent = etiqueta ? `Mantenha a etiqueta ${etiqueta} com a pastilha.`
+        : referencia ? `Identifique a pastilha ou o porta-pastilha com a etiqueta ${referencia}.`
+            : 'Use a referência desta devolução para etiquetar a pastilha ou o porta-pastilha.';
+    const qtd = quantidade.valueAsNumber;
+    const previa = Number.isSafeInteger(qtd) && qtd > 0 && qtd <= saida.quantidade && condicao
+        ? `Volta ao estoque: ${condicao === 'reutilizavel' ? qtd : 0} · Restam em aberto: ${saida.quantidade - qtd}`
+        : '';
+    if (campoPastilha('previa').textContent !== previa) campoPastilha('previa').textContent = previa;
+}
+
+formPastilha.addEventListener('input', () => {
+    campoPastilha('erro').textContent = '';
+    atualizarDevolucaoPastilha();
+});
+campoPastilha('adicionar-aresta').addEventListener('click', () => {
+    adicionarArestaPastilha().querySelector('input').focus();
+    atualizarDevolucaoPastilha();
+});
+campoPastilha('cancelar').addEventListener('click', () => modalPastilha.close());
+modalPastilha.addEventListener('cancel', evento => {
+    if (salvandoPastilha) evento.preventDefault();
+});
+modalPastilha.addEventListener('close', () => {
+    if (modalPastilha.open || App.paginaAtual !== 'emuso' || devolucaoPastilha?.sessao !== Acesso.sessao()) return;
+    (document.querySelector(`#emuso-tbody [data-saida-id="${devolucaoPastilha.saida.id}"]:enabled`)
+        || document.getElementById('emuso-title')).focus();
+});
+
+formPastilha.addEventListener('submit', async evento => {
+    evento.preventDefault();
+    if (!modalPastilha.open || salvandoPastilha || !Acesso.podeGravar()) return;
+    const { saida, ferramenta, revisao, sessao } = devolucaoPastilha;
+    if (sessao !== Acesso.sessao()) return;
+    const responsavel = campoPastilha('responsavel').value.trim();
+    const controle_pastilha = { unidade: ferramenta.unidade, condicao: campoPastilha('condicao').value };
+    const operador = campoPastilha('mesmo-operador').checked ? responsavel : campoPastilha('operador').value.trim();
+    if (operador) controle_pastilha.operador = operador;
+    if (ferramenta.unidade === 'un') {
+        const medicao = campoPastilha('medir').value;
+        if (medicao === 'sem_uso') controle_pastilha.arestas = [];
+        if (medicao === 'medir') {
+            controle_pastilha.arestas = [...campoPastilha('arestas').children].map(linha => {
+                const pecas = linha.querySelector('input');
+                return { fim: linha.querySelector('select').value, ...(pecas.value !== '' && { pecas_usinadas: pecas.valueAsNumber }) };
+            });
+        }
+    }
+    const controles = [...formPastilha.elements].filter(el => !el.disabled);
+    salvandoPastilha = true;
+    controles.forEach(el => { el.disabled = true; });
+    try {
+        await DB.adicionarMovimento({
+            ferramenta_id: ferramenta.id, tipo: 'entrada', saida_id: saida.id,
+            quantidade: campoPastilha('quantidade').valueAsNumber, responsavel,
+            observacoes: campoPastilha('observacao').value.trim(), referencia: campoPastilha('referencia').value,
+            controle_pastilha,
+        }, { ferramentaOriginal: ferramenta, revisao });
+        modalPastilha.close();
+        if (sessao === Acesso.sessao()) mostrarToast('Devolução de pastilha registrada.', 'success');
+        await inventarioAlterado();
+    } catch (erro) {
+        if (modalPastilha.open) {
+            const aviso = campoPastilha('erro');
+            aviso.textContent = erro.message;
+            aviso.focus();
+        }
+    } finally {
+        controles.forEach(el => { el.disabled = false; });
+        salvandoPastilha = false;
+    }
+});

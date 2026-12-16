@@ -26,6 +26,7 @@ window.DashboardBI = {
             this.renderizarTabelaFornecedores(metricas.qualidade_fornecedor);
             this.renderizarAnaliseCustos(metricas.analise_custos);
             this.renderizarTabelaMaquinas(metricas.utilizacao_maquinas);
+            this.renderizarPastilhas(metricas.eventos_pastilhas);
 
             this.registrarEventos();
         } catch (err) {
@@ -323,8 +324,122 @@ window.DashboardBI = {
         });
     },
 
+    renderizarPastilhas(eventos) {
+        const por = document.getElementById('bi-pastilhas-grupo').value;
+        const inicio = document.getElementById('bi-pastilhas-inicio').value;
+        const fim = document.getElementById('bi-pastilhas-fim').value;
+        const periodoInvalido = inicio && fim && inicio > fim;
+        const grupos = periodoInvalido ? [] : BI.agruparEventosPastilhas(eventos, { por, inicio, fim });
+        const status = document.getElementById('bi-pastilhas-status');
+        status.textContent = periodoInvalido ? 'A data inicial deve ser anterior ou igual à final.'
+            : grupos.length ? '' : 'Sem dados suficientes para o período.';
+        const agrupar = por === 'operador' ? 'Operador' : 'Modelo';
+        const inteiro = new Intl.NumberFormat('pt-BR');
+        const decimal = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
+        const percentual = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 });
+        const media = valor => valor === null ? '—' : decimal.format(valor);
+        const taxa = valor => valor === null ? '—' : percentual.format(valor);
+        const tema = getComputedStyle(document.documentElement);
+        const cores = ['--primary', '--danger', '--warning'].map(chave => tema.getPropertyValue(chave).trim());
+
+        for (const [id, metrica] of [['ponta', 'ponta'], ['vida', 'pastilha']]) {
+            const medidas = grupos.filter(g => g[metrica].amostras);
+            const grafico = [...medidas].sort((a, b) => b[metrica].amostras - a[metrica].amostras).slice(0, 10);
+            this.renderizarPainelPastilhas(id, grupos.length, [agrupar, 'Peças', 'Amostras', 'Média'],
+                medidas.map(g => [g.nome, inteiro.format(g[metrica].pecas), inteiro.format(g[metrica].amostras), media(g[metrica].media)]),
+                grafico, [{ label: 'Média', backgroundColor: cores[0], data: grafico.map(g => g[metrica].media) }], {
+                    tooltip: g => `${media(g[metrica].media)} · ${inteiro.format(g[metrica].amostras)} amostra(s)`,
+                });
+        }
+
+        const grafico = grupos.filter(g => g.descartes)
+            .sort((a, b) => a.descartes === b.descartes ? 0 : a.descartes > b.descartes ? -1 : 1).slice(0, 10);
+        this.renderizarPainelPastilhas('taxas', grupos.length,
+            [agrupar, 'Reutilizáveis', 'Quebradas', 'Desgaste', 'Total devolvido', 'Taxa de quebra', 'Taxa de desgaste'],
+            grupos.map(g => [g.nome, ...[g.reutilizavel, g.quebrada, g.desgaste, g.total].map(n => inteiro.format(n)),
+                taxa(g.taxaQuebra), taxa(g.taxaDesgaste)]),
+            grafico, [
+                { label: 'Quebra', backgroundColor: cores[1], data: grafico.map(g => g.taxaQuebra * 100) },
+                { label: 'Desgaste', backgroundColor: cores[2], data: grafico.map(g => g.taxaDesgaste * 100) },
+            ], {
+                empilhado: true,
+                tooltip: (g, i) => i === 0
+                    ? `Quebra: ${taxa(g.taxaQuebra)} · ${inteiro.format(g.quebrada)} de ${inteiro.format(g.descartes)} descartes`
+                    : `Desgaste: ${taxa(g.taxaDesgaste)} · ${inteiro.format(g.desgaste)} de ${inteiro.format(g.descartes)} descartes`,
+            });
+    },
+
+    renderizarPainelPastilhas(id, mostrar, colunas, linhas, grafico, datasets, { empilhado = false, tooltip }) {
+        const painel = document.getElementById('bi-pastilhas-' + id);
+        const canvas = painel.querySelector('canvas');
+        const wrap = canvas.parentElement;
+        const dados = painel.querySelector('.bi-pastilhas-dados');
+        painel.hidden = !mostrar;
+        const temChart = typeof Chart !== 'undefined';
+        if (temChart) Chart.getChart(canvas)?.destroy();
+        wrap.hidden = !temChart || !grafico.length;
+        dados.replaceChildren();
+        dados.removeAttribute('tabindex');
+        dados.removeAttribute('role');
+        dados.removeAttribute('aria-labelledby');
+        if (!mostrar) return;
+        if (!linhas.length) {
+            dados.textContent = 'Sem dados suficientes para esta medida.';
+            return;
+        }
+        const titulo = painel.querySelector('h3').id;
+        dados.classList.add('table-scroll');
+        dados.tabIndex = 0;
+        dados.setAttribute('role', 'region');
+        dados.setAttribute('aria-labelledby', titulo);
+        const tabela = document.createElement('table');
+        tabela.className = 'data-table compact';
+        tabela.setAttribute('aria-labelledby', titulo);
+        const cabecalho = tabela.createTHead().insertRow();
+        colunas.forEach(coluna => {
+            const th = document.createElement('th');
+            th.scope = 'col';
+            th.textContent = coluna;
+            cabecalho.append(th);
+        });
+        const corpo = tabela.createTBody();
+        for (const [grupo, ...valores] of linhas) {
+            const linha = corpo.insertRow();
+            const th = document.createElement('th');
+            th.scope = 'row';
+            th.textContent = grupo;
+            linha.append(th);
+            valores.forEach(valor => { linha.insertCell().textContent = valor; });
+        }
+        dados.append(tabela);
+        if (wrap.hidden) return;
+        wrap.style.height = `${Math.max(180, grafico.length * 30 + 65)}px`;
+        new Chart(canvas, {
+            type: 'bar',
+            data: { labels: grafico.map(g => g.nome), datasets },
+            options: {
+                responsive: true, maintainAspectRatio: false, indexAxis: 'y',
+                scales: {
+                    x: { beginAtZero: true, stacked: empilhado, ...(empilhado && { max: 100, ticks: { callback: v => v + '%' } }) },
+                    y: { stacked: empilhado, ticks: { callback(i) {
+                        const nome = this.getLabelForValue(i);
+                        return nome.length > 22 ? nome.slice(0, 21) + '…' : nome;
+                    } } },
+                },
+                plugins: {
+                    legend: { display: empilhado },
+                    tooltip: { callbacks: { label: item => tooltip(grafico[item.dataIndex], item.datasetIndex) } },
+                },
+            },
+        });
+    },
+
     registrarEventos() {
-        // Future: Add filter interactions, drill-down, etc.
+        registrarListenersRobustos('bi', [{
+            element: document.getElementById('bi-pastilhas-filtros'),
+            event: 'change',
+            handler: () => this.renderizarPastilhas(this.estado.metricas.eventos_pastilhas),
+        }]);
     },
 
     // ============ EXPORTS ============

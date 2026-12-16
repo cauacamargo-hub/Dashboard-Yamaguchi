@@ -11,10 +11,11 @@
  */
 
 const DB_NAME = 'YamaguchiDB';
-// Faz as versões anteriores fecharem a conexão antes de aplicar as regras do piloto.
-const DB_VERSION = 5;
+// Impede que uma versão antiga grave entradas sem aplicar as regras de pastilha.
+const DB_VERSION = 6;
 const CHAVE_REVISAO = 'revisaoInventario';
 const VERSAO_BACKUP = '1.1';
+const VERSAO_BACKUP_PASTILHA = '1.2';
 
 // ============================================================
 // CACHE DA CONEXÃO IDB
@@ -132,7 +133,8 @@ async function executarTransacao(stores, modo, executar) {
 }
 
 /** Serializa autorização, revisão e alteração do inventário na mesma transação. */
-function gravarInventario(stores, operacao, revisaoEsperada) {
+function gravarInventario(stores, operacao, revisaoEsperada,
+    mensagemRevisao = 'O inventário mudou. Baixe e confirme um novo backup antes de restaurar.') {
     const sessao = Acesso.sessao();
     return executarTransacao([...stores, 'configuracoes'], 'readwrite', (tx, resultado, executar) => {
         const config = tx.objectStore('configuracoes');
@@ -150,7 +152,7 @@ function gravarInventario(stores, operacao, revisaoEsperada) {
             }
             const atual = revisao.result ?? 0;
             if (revisaoEsperada !== undefined && revisaoEsperada !== atual) {
-                throw new Error('O inventário mudou. Baixe e confirme um novo backup antes de restaurar.');
+                throw new Error(mensagemRevisao);
             }
             operacao(tx, resultado, executar);
             config.put(atual + 1, CHAVE_REVISAO);
@@ -176,6 +178,7 @@ function obterFerramenta(id) {
 
 function adicionarFerramenta(ferramenta) {
     validarSaldos(ferramenta);
+    validarConfiguracaoPastilha(ferramenta);
     return gravarInventario(['ferramentas'], (tx, resultado) => {
         const request = tx.objectStore('ferramentas').add({
             ...ferramenta, data_cadastro: new Date().toISOString(),
@@ -204,10 +207,22 @@ function atualizarFerramenta(original, alteracoes, ajuste) {
                 throw new Error('A ferramenta foi alterada em outra tela. Reabra o cadastro para editar os dados atuais.');
             }
             const registro = { ...atual, ...alteracoes };
+            if (registro.arestas_por_pastilha === undefined) delete registro.arestas_por_pastilha;
             validarSaldos(registro);
-            if (registro.unidade !== atual.unidade && calcularSaidasAbertas(ordenarMovimentos(historico.result)).length) {
-                throw new Error('Encerre as retiradas em aberto antes de alterar a unidade.');
+            validarConfiguracaoPastilha(registro);
+            const mudouUnidade = registro.unidade !== atual.unidade;
+            const registros = historico.result;
+            const entrouOuSaiuDoTipoInserto = (registro.tipo === 'inserto') !== (atual.tipo === 'inserto');
+            const mudouTipoPastilha = entrouOuSaiuDoTipoInserto && (registro.arestas_por_pastilha !== undefined
+                || atual.arestas_por_pastilha !== undefined || registros.some(m => m.controle_pastilha !== undefined));
+            const reservadas = reconstituirPastilhas(registros).reutilizaveis.size;
+            if (mudouUnidade || mudouTipoPastilha) {
+                if (calcularSaidasAbertas(ordenarMovimentos(registros)).length) {
+                    throw new Error(`Encerre as retiradas em aberto antes de alterar ${mudouUnidade ? 'a unidade' : 'o tipo de inserto'}.`);
+                }
+                if (reservadas) throw new Error('Resolva as pastilhas etiquetadas em estoque antes de alterar a unidade ou o tipo.');
             }
+            if (registro.qtd_atual < reservadas) throw new Error('O saldo não pode ser inferior às pastilhas etiquetadas em estoque.');
             const delta = registro.qtd_atual - atual.qtd_atual;
             if (delta) {
                 if (!ajuste?.responsavel?.trim() || !ajuste?.motivo?.trim()) {
@@ -242,6 +257,9 @@ function excluirFerramenta(original, historicoConfirmado) {
             verificarIdentidadeFerramenta(ferramenta.result, original);
             if (calcularSaidasAbertas(ordenarMovimentos(historico.result)).length) {
                 throw new Error('Encerre as saídas em aberto em Em Uso antes de excluir a ferramenta.');
+            }
+            if (reconstituirPastilhas(historico.result).reutilizaveis.size) {
+                throw new Error('Resolva as pastilhas etiquetadas em estoque antes de excluir a ferramenta.');
             }
             if (historico.result.length && !historicoConfirmado) {
                 throw new Error('Foram registrados movimentos para esta ferramenta. Confirme a exclusão novamente.');
@@ -317,6 +335,146 @@ function calcularSaidasAbertas(movimentos) {
     return ordenarMovimentos([...retiradas.values()].filter(saida => saida.quantidade > 0)).reverse();
 }
 
+function inteiroPositivo(valor) {
+    return Number.isSafeInteger(valor) && valor > 0;
+}
+
+function validarConfiguracaoPastilha({ tipo, unidade, arestas_por_pastilha }) {
+    if (arestas_por_pastilha !== undefined && (
+        tipo !== 'inserto' || unidade !== 'un' || !inteiroPositivo(arestas_por_pastilha)
+    )) {
+        throw new Error('Informe um número inteiro positivo de arestas para um inserto cadastrado em unidades.');
+    }
+}
+
+function conferirCamposPastilha(registro, campos) {
+    if (!registro || typeof registro !== 'object' || Array.isArray(registro)
+        || Object.keys(registro).some(campo => !campos.includes(campo))) {
+        throw new Error('Campos inválidos no controle de pastilha.');
+    }
+}
+
+function registrarRetiradaPastilha(estado, movimento) {
+    const dados = movimento.controle_pastilha;
+    if (dados.origem === 'reuso') {
+        conferirCamposPastilha(dados, ['unidade', 'origem', 'devolucao_anterior_id']);
+        const id = dados.devolucao_anterior_id;
+        const reuso = estado.reutilizaveis.get(id);
+        if (!reuso || reuso.ferramenta_id !== movimento.ferramenta_id || movimento.quantidade !== 1 || dados.unidade !== 'un') {
+            throw new Error('A etiqueta deve apontar para uma pastilha reutilizável disponível da ferramenta selecionada.');
+        }
+        estado.reutilizaveis.delete(id);
+        estado.retiradas.set(movimento.id, reuso.arestas);
+        estado.etiquetasPorRetirada.set(movimento.id, reuso.etiqueta);
+        return;
+    }
+
+    conferirCamposPastilha(dados, ['unidade', 'origem', 'arestas_total']);
+    if (!['nova', 'sem_historico'].includes(dados.origem)
+        || (dados.unidade !== 'un' && dados.origem !== 'sem_historico')
+        || (dados.arestas_total !== undefined && (dados.unidade !== 'un' || !inteiroPositivo(dados.arestas_total)))) {
+        throw new Error('Origem ou número de arestas inválido na retirada de pastilha.');
+    }
+    estado.retiradas.set(movimento.id, {
+        total: dados.arestas_total, encerradas: 0, completo: dados.origem === 'nova',
+    });
+}
+
+function validarArestasDevolvidas({ arestas, condicao }, anterior) {
+    const { total } = anterior;
+    if (arestas === undefined) return { ...anterior, completo: false };
+    if (!Array.isArray(arestas)) throw new Error('Informe as arestas em uma lista.');
+    let encerradas = anterior.encerradas;
+    for (const [i, aresta] of arestas.entries()) {
+        conferirCamposPastilha(aresta, ['fim', 'pecas_usinadas']);
+        const { fim, pecas_usinadas } = aresta;
+        if (!['continua', 'desgaste', 'quebra'].includes(fim)
+            || (fim !== 'desgaste' && i !== arestas.length - 1)
+            || (fim === 'quebra' && condicao !== 'quebrada')) {
+            throw new Error('Encerramento de aresta incompatível com a devolução de pastilha.');
+        }
+        if (pecas_usinadas !== undefined && (!Number.isSafeInteger(pecas_usinadas) || pecas_usinadas < 0)) {
+            throw new Error('As peças usinadas devem ser um número inteiro não negativo.');
+        }
+        if (total !== undefined && encerradas >= total) throw new Error('A devolução excede o número de arestas da pastilha.');
+        if (fim !== 'continua') encerradas++;
+    }
+    if (condicao === 'desgaste' && (arestas.at(-1)?.fim !== 'desgaste'
+        || (anterior.completo && total !== undefined && encerradas < total))) {
+        throw new Error('O fim de vida por desgaste exige que todas as arestas utilizáveis tenham sido esgotadas.');
+    }
+    if (condicao === 'reutilizavel' && encerradas === total) {
+        throw new Error('Uma pastilha sem arestas utilizáveis não pode voltar ao estoque.');
+    }
+    return { ...anterior, encerradas };
+}
+
+function registrarDevolucaoPastilha(estado, movimento, retirada) {
+    const dados = movimento.controle_pastilha;
+    conferirCamposPastilha(dados, ['unidade', 'condicao', 'operador', 'arestas']);
+    const unidadeRegistrada = retirada?.controle_pastilha?.unidade ?? estado.devolucoesClassificadas.get(movimento.saida_id);
+    if (!retirada || retirada.ferramenta_id !== movimento.ferramenta_id || retirada.id >= movimento.id
+        || (unidadeRegistrada !== undefined && unidadeRegistrada !== dados.unidade)) {
+        throw new Error('A devolução de pastilha deve corresponder à retirada e à unidade registradas.');
+    }
+    if (!['reutilizavel', 'desgaste', 'quebrada'].includes(dados.condicao)) {
+        throw new Error('Informe uma condição válida para a devolução de pastilha.');
+    }
+    if (!movimento.referencia) throw new Error('Informe uma referência para a devolução de pastilha.');
+    if (movimento.observacoes !== undefined && typeof movimento.observacoes !== 'string') {
+        throw new Error('Informe a observação da devolução em texto.');
+    }
+    if (dados.condicao === 'quebrada' && !movimento.observacoes?.trim()) {
+        throw new Error('Informe uma observação para a pastilha quebrada ou lascada.');
+    }
+    if (dados.operador !== undefined && (typeof dados.operador !== 'string' || !dados.operador.trim())) {
+        throw new Error('Informe um nome válido para o operador.');
+    }
+    const etiquetar = dados.unidade === 'un' && dados.condicao === 'reutilizavel';
+    if ((etiquetar || dados.arestas !== undefined) && (dados.unidade !== 'un' || movimento.quantidade !== 1)) {
+        throw new Error('Registre uma pastilha por vez para informar arestas ou devolver uma unidade reutilizável.');
+    }
+
+    const anterior = estado.retiradas.get(retirada.id) ?? { encerradas: 0, completo: false };
+    const arestas = validarArestasDevolvidas(dados, anterior);
+    estado.devolucoesClassificadas.set(retirada.id, dados.unidade);
+    if (etiquetar) {
+        const etiqueta = estado.etiquetasPorRetirada.get(retirada.id) ?? movimento.referencia;
+        estado.reutilizaveis.set(movimento.id, { ferramenta_id: movimento.ferramenta_id, arestas, etiqueta });
+    }
+}
+
+function aplicarControlePastilha(estado, movimento, retirada) {
+    const dados = movimento.controle_pastilha;
+    if (dados === undefined) {
+        if (retirada?.controle_pastilha || estado.devolucoesClassificadas.has(movimento.saida_id)) {
+            throw new Error('Informe a condição da devolução de pastilha.');
+        }
+        return;
+    }
+    if (!dados || !['un', 'litro', 'kg', 'm'].includes(dados.unidade)) {
+        throw new Error('Unidade inválida no controle de pastilha.');
+    }
+    if (movimento.natureza === 'retirada') registrarRetiradaPastilha(estado, movimento);
+    else if (movimento.natureza === 'devolucao') registrarDevolucaoPastilha(estado, movimento, retirada);
+    else throw new Error('O controle de pastilha é permitido somente em retiradas ou devoluções vinculadas.');
+}
+
+function reconstituirPastilhas(movimentos) {
+    const estado = {
+        retiradas: new Map(), reutilizaveis: new Map(), devolucoesClassificadas: new Map(), etiquetasPorRetirada: new Map(),
+    };
+    if (!movimentos.some(m => m.controle_pastilha !== undefined)) return estado;
+
+    // O ID preserva a ordem causal mesmo se o relógio do posto retroceder.
+    const porId = new Map();
+    for (const movimento of [...movimentos].sort((a, b) => a.id - b.id)) {
+        aplicarControlePastilha(estado, movimento, porId.get(movimento.saida_id));
+        porId.set(movimento.id, movimento);
+    }
+    return estado;
+}
+
 function prepararMovimento(movimento) {
     const quantidade = Number(movimento.quantidade);
     const ferramenta_id = Number(movimento.ferramenta_id);
@@ -337,7 +495,9 @@ function prepararMovimento(movimento) {
 
 function registrarMovimentoNosStores(ferramentas, movimentos, ferramenta, movimento) {
     const saldo = ferramenta.qtd_atual;
-    const novoSaldo = saldo + (movimento.tipo === 'entrada' ? movimento.quantidade : -movimento.quantidade);
+    const condicao = movimento.controle_pastilha?.condicao;
+    const credito = condicao === undefined || condicao === 'reutilizavel' ? movimento.quantidade : 0;
+    const novoSaldo = saldo + (movimento.tipo === 'entrada' ? credito : -movimento.quantidade);
     if (novoSaldo < 0) throw new Error(`Estoque insuficiente! Disponível: ${saldo} ${ferramenta.unidade}`);
     validarSaldos({ ...ferramenta, qtd_atual: novoSaldo });
     ferramentas.put({ ...ferramenta, qtd_atual: novoSaldo });
@@ -347,10 +507,18 @@ function registrarMovimentoNosStores(ferramentas, movimentos, ferramenta, movime
 }
 
 /** Registra o movimento e atualiza o estoque na mesma transação. */
-function adicionarMovimento(dados, { ferramentaOriginal, ultimoMovimentoId } = {}) {
+function adicionarMovimento(dados, { ferramentaOriginal, ultimoMovimentoId, revisao } = {}) {
     const { referencia, saida_id, ...campos } = dados;
     const natureza = saida_id === undefined ? (dados.tipo === 'saida' ? 'retirada' : 'reposicao') : 'devolucao';
     const movimento = prepararMovimento({ ...campos, natureza });
+    const possuiControle = movimento.controle_pastilha !== undefined;
+    if (possuiControle && (natureza === 'reposicao' || movimento.id !== undefined)) {
+        throw new Error('Registre a pastilha em uma retirada ou devolução com ID atribuído pelo banco.');
+    }
+    if (possuiControle) {
+        if (!inteiroPositivo(dados.quantidade)) throw new Error('Informe uma quantidade inteira positiva para a pastilha.');
+        movimento.controle_pastilha = structuredClone(movimento.controle_pastilha);
+    }
     if (referencia !== undefined) {
         movimento.referencia = normalizarReferencia(referencia);
         if (!movimento.referencia || movimento.referencia.length > 80) throw new Error('Informe uma referência de até 80 caracteres.');
@@ -365,36 +533,68 @@ function adicionarMovimento(dados, { ferramentaOriginal, ultimoMovimentoId } = {
         const ferramentas = tx.objectStore('ferramentas');
         const movimentos = tx.objectStore('movimentos');
         const ferramenta = ferramentas.get(movimento.ferramenta_id);
-        const gravar = () => {
-            verificarIdentidadeFerramenta(ferramenta.result, ferramentaOriginal);
-            const request = registrarMovimentoNosStores(ferramentas, movimentos, ferramenta.result, movimento);
+        const gravar = (cadastro, estado, retirada) => {
+            const request = registrarMovimentoNosStores(ferramentas, movimentos, cadastro, movimento);
+            if (possuiControle) {
+                request.onsuccess = () => executar(() => {
+                    aplicarControlePastilha(estado, { ...movimento, id: request.result }, retirada);
+                });
+            }
             resultado(() => request.result);
         };
-        const conferirRetirada = () => {
-            if (natureza !== 'devolucao') return gravar();
+        const conferirMovimento = () => {
+            const cadastro = ferramenta.result;
+            verificarIdentidadeFerramenta(cadastro, ferramentaOriginal);
+            if (possuiControle && (cadastro.tipo !== 'inserto' || movimento.controle_pastilha?.unidade !== cadastro.unidade)) {
+                throw new Error('O controle de pastilha exige um inserto com a mesma unidade do cadastro.');
+            }
+            if (natureza === 'reposicao' || (natureza === 'retirada' && cadastro.tipo !== 'inserto')) return gravar(cadastro);
             const historico = movimentos.index('ferramenta_id').getAll(movimento.ferramenta_id);
             historico.onsuccess = () => executar(() => {
                 const registros = historico.result;
                 if (ultimoMovimentoId !== undefined && registros.at(-1)?.id !== ultimoMovimentoId) {
-                    throw new Error('Os movimentos desta ferramenta mudaram. Confira as saídas em aberto antes de devolver.');
+                    throw new Error('Os movimentos desta ferramenta mudaram. Confira o inventário antes de registrar.');
+                }
+                const estado = reconstituirPastilhas(registros);
+                const controleAtivo = cadastro.tipo === 'inserto'
+                    && (cadastro.arestas_por_pastilha !== undefined || registros.some(m => m.controle_pastilha !== undefined));
+                if (!possuiControle && controleAtivo) {
+                    throw new Error('Informe os dados do controle de pastilha para esta operação.');
+                }
+                if (natureza === 'retirada') {
+                    const controle = movimento.controle_pastilha;
+                    if (controle?.origem !== 'reuso') {
+                        const disponivel = cadastro.qtd_atual - estado.reutilizaveis.size;
+                        if (movimento.quantidade > disponivel) {
+                            throw new Error(`Estoque insuficiente! Disponível sem etiqueta: ${disponivel} ${cadastro.unidade}`);
+                        }
+                        if (controle?.arestas_total !== undefined && controle.arestas_total !== cadastro.arestas_por_pastilha) {
+                            throw new Error('O número de arestas mudou. Confira o cadastro da pastilha.');
+                        }
+                        if (controle && cadastro.arestas_por_pastilha !== undefined) {
+                            movimento.controle_pastilha = { ...controle, arestas_total: cadastro.arestas_por_pastilha };
+                        }
+                    }
+                    return gravar(cadastro, estado);
                 }
                 const aberta = calcularSaidasAbertas(ordenarMovimentos(registros)).find(saida => saida.id === saida_id);
                 if (!aberta || movimento.quantidade > aberta.quantidade) {
                     throw new Error('A quantidade excede o saldo pendente da retirada selecionada.');
                 }
-                gravar();
+                if (!possuiControle) aplicarControlePastilha(estado, movimento, aberta);
+                gravar(cadastro, estado, aberta);
             });
         };
         if (!movimento.referencia) {
-            ferramenta.onsuccess = () => executar(conferirRetirada);
+            ferramenta.onsuccess = () => executar(conferirMovimento);
             return;
         }
         const existente = movimentos.index('referencia').get(movimento.referencia);
         existente.onsuccess = () => executar(() => {
             if (existente.result) throw new Error('Esta referência já foi registrada. Confira o movimento no histórico.');
-            conferirRetirada();
+            conferirMovimento();
         });
-    });
+    }, revisao, 'O inventário mudou. Confira os dados atuais antes de registrar o movimento.');
 }
 
 function normalizarReferencia(referencia) {
@@ -432,7 +632,10 @@ function lerInventario(comRevisao = false) {
  * @returns {Promise<Object>} { ferramentas, movimentos, exportado_em, versao }
  */
 function montarBackup({ ferramentas, movimentos }) {
-    return { versao: VERSAO_BACKUP, exportado_em: new Date().toISOString(), ferramentas, movimentos };
+    const contemPastilhas = ferramentas.some(f => f.arestas_por_pastilha !== undefined)
+        || movimentos.some(m => m.controle_pastilha !== undefined);
+    const versao = contemPastilhas ? VERSAO_BACKUP_PASTILHA : VERSAO_BACKUP;
+    return { versao, exportado_em: new Date().toISOString(), ferramentas, movimentos };
 }
 
 async function exportarDados() {
@@ -469,11 +672,10 @@ function validarBackup(dados) {
     const texto = valor => typeof valor === 'string' && valor.trim() !== '';
     const textoOpcional = valor => valor === undefined || typeof valor === 'string';
     const saldo = valor => Number.isSafeInteger(valor) && valor >= 0;
-    const inteiroPositivo = valor => Number.isSafeInteger(valor) && valor > 0;
     const dataOpcional = valor => valor === undefined || valor === '' || dataCalendarioISO(valor);
 
     validarCamposBackup(dados, 'backup', {
-        versao: valor => [VERSAO_BACKUP, '1.0'].includes(valor),
+        versao: valor => ['1.0', VERSAO_BACKUP, VERSAO_BACKUP_PASTILHA].includes(valor),
         exportado_em: dataHoraISO,
         ferramentas: Array.isArray,
         movimentos: Array.isArray,
@@ -507,15 +709,20 @@ function validarBackup(dados) {
         previsao_retorno: dataOpcional,
     };
 
-    const idsFerramentas = new Set();
+    const ferramentasPorId = new Map();
+    const aceitaPastilhas = dados.versao === VERSAO_BACKUP_PASTILHA;
     const codigos = new Set();
     let maiorIdFerramenta = 0;
     dados.ferramentas.forEach((ferramenta, i) => {
         const caminho = `ferramentas[${i}]`;
         validarCamposBackup(ferramenta, caminho, camposFerramenta);
-        if (idsFerramentas.has(ferramenta.id)) throw new Error(`Backup inválido em ${caminho}.id. ID repetido.`);
+        if (!aceitaPastilhas && ferramenta.arestas_por_pastilha !== undefined) {
+            throw new Error(`Backup inválido em ${caminho}. O controle de pastilha exige a versão 1.2.`);
+        }
+        validarConfiguracaoPastilha(ferramenta);
+        if (ferramentasPorId.has(ferramenta.id)) throw new Error(`Backup inválido em ${caminho}.id. ID repetido.`);
         if (codigos.has(ferramenta.codigo)) throw new Error(`Backup inválido em ${caminho}.codigo. Código repetido.`);
-        idsFerramentas.add(ferramenta.id);
+        ferramentasPorId.set(ferramenta.id, ferramenta);
         codigos.add(ferramenta.codigo);
         maiorIdFerramenta = Math.max(maiorIdFerramenta, ferramenta.id);
     });
@@ -529,6 +736,9 @@ function validarBackup(dados) {
     dados.movimentos.forEach((movimento, i) => {
         const caminho = `movimentos[${i}]`;
         validarCamposBackup(movimento, caminho, camposMovimento);
+        if (!aceitaPastilhas && movimento.controle_pastilha !== undefined) {
+            throw new Error(`Backup inválido em ${caminho}. O controle de pastilha exige a versão 1.2.`);
+        }
         const { natureza, referencia, saida_id, saldo_anterior, saldo_novo } = movimento;
         const tipoValido = natureza === undefined || natureza === 'ajuste'
             || natureza === (movimento.tipo === 'saida' ? 'retirada' : 'reposicao')
@@ -549,7 +759,7 @@ function validarBackup(dados) {
         if (idsMovimentos.has(movimento.id)) throw new Error(`Backup inválido em ${caminho}.id. ID repetido.`);
         idsMovimentos.add(movimento.id);
         registrosPorId.set(movimento.id, movimento);
-        if (!idsFerramentas.has(movimento.ferramenta_id)) {
+        if (!ferramentasPorId.has(movimento.ferramenta_id)) {
             movimentosSemFerramenta++;
             maiorIdHistorico = Math.max(maiorIdHistorico, movimento.ferramenta_id);
         }
@@ -564,6 +774,27 @@ function validarBackup(dados) {
             || total > (abertas.get(saida.id) ?? 0)) throw new Error('Devolução sem retirada válida ou acima do saldo pendente no backup.');
         devolvidoPorSaida.set(saida.id, total);
     }
+    if (aceitaPastilhas) {
+        const estado = reconstituirPastilhas(dados.movimentos);
+        const reservadas = new Map();
+        for (const { ferramenta_id } of estado.reutilizaveis.values()) {
+            const ferramenta = ferramentasPorId.get(ferramenta_id);
+            const total = (reservadas.get(ferramenta_id) ?? 0) + 1;
+            if (ferramenta?.tipo !== 'inserto' || ferramenta.unidade !== 'un' || total > ferramenta.qtd_atual) {
+                throw new Error('O backup tem pastilhas etiquetadas sem estoque disponível no cadastro correspondente.');
+            }
+            reservadas.set(ferramenta_id, total);
+        }
+        for (const [id, pendente] of abertas) {
+            const saida = registrosPorId.get(id);
+            const unidade = saida.controle_pastilha?.unidade ?? estado.devolucoesClassificadas.get(id);
+            const cadastro = ferramentasPorId.get(saida.ferramenta_id);
+            if (unidade !== undefined && pendente > (devolvidoPorSaida.get(id) ?? 0)
+                && (cadastro?.tipo !== 'inserto' || cadastro.unidade !== unidade)) {
+                throw new Error('O backup tem uma retirada de pastilha em aberto incompatível com o cadastro.');
+            }
+        }
+    }
 
     const idParaReservar = maiorIdHistorico > maiorIdFerramenta ? maiorIdHistorico : 0;
     return { idParaReservar, movimentosSemFerramenta };
@@ -575,7 +806,8 @@ function validarBackup(dados) {
  * @param {Object} dados - Objeto gerado por exportarDados()
  */
 async function importarDados(dados, { revisao, copiaConfirmada = false } = {}) {
-    const { idParaReservar, movimentosSemFerramenta } = validarBackup(dados);
+    const copia = structuredClone(dados);
+    const { idParaReservar, movimentosSemFerramenta } = validarBackup(copia);
     if (!Number.isSafeInteger(revisao) || revisao < 0) throw new Error('Confira a revisão atual antes de restaurar.');
     return gravarInventario(['ferramentas', 'movimentos', 'bi_cache'], (tx, resultado, executar) => {
         const ferramentas = tx.objectStore('ferramentas');
@@ -588,8 +820,8 @@ async function importarDados(dados, { revisao, copiaConfirmada = false } = {}) {
             }
             ferramentas.clear();
             movimentos.clear();
-            dados.ferramentas.forEach(ferramenta => ferramentas.add(ferramenta));
-            dados.movimentos.forEach(movimento => movimentos.add(movimento));
+            copia.ferramentas.forEach(ferramenta => ferramentas.add(ferramenta));
+            copia.movimentos.forEach(movimento => movimentos.add(movimento));
             if (idParaReservar) {
                 // Avança o próximo ID sem recriar a ferramenta excluída.
                 ferramentas.add({ id: idParaReservar });
@@ -625,6 +857,7 @@ function inicializarInventario(demoFerramentas) {
             const data_cadastro = new Date().toISOString();
             for (const ferramenta of demoFerramentas) {
                 validarSaldos(ferramenta);
+                validarConfiguracaoPastilha(ferramenta);
                 ferramentas.add({ ...ferramenta, data_cadastro });
             }
         });

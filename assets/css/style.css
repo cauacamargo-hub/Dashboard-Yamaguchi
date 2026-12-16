@@ -538,6 +538,17 @@ body {
 }
 .modal-lg { max-width: 720px; }
 
+#pastilha-medicao, #pastilha-arestas fieldset {
+    min-inline-size: 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+}
+
+#pastilha-apontamento { margin-top: 10px; }
+
+#pastilha-erro:empty { display: none; }
+
 .modal-header {
     padding: 20px 24px;
     border-bottom: 1px solid var(--border);
