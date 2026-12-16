@@ -314,11 +314,21 @@ window.Ferramentas = {
         }
 
         const focoNoBotao = document.activeElement === btnSalvar;
+        const sessao = Acesso.sessao();
         btnSalvar.disabled = true;
         try {
             if (original) {
                 const alteracoes = Object.fromEntries(Object.entries(dados).filter(([campo]) => mudou(campo)));
-                await DB.atualizarFerramenta(original, alteracoes);
+                let ajuste;
+                if (mudou('qtd_atual') && dados.qtd_atual !== original.qtd_atual) {
+                    const responsavel = await solicitarTexto('Responsável pelo ajuste', 'Informe quem conferiu o estoque.');
+                    if (!responsavel || sessao !== Acesso.sessao()) return;
+                    const motivo = await solicitarTexto('Motivo do ajuste',
+                        'Informe o motivo da mudança de ' + original.qtd_atual + ' para ' + dados.qtd_atual + '.');
+                    if (!motivo || sessao !== Acesso.sessao()) return;
+                    ajuste = { responsavel, motivo };
+                }
+                await DB.atualizarFerramenta(original, alteracoes, ajuste);
             } else {
                 await DB.adicionarFerramenta(dados);
             }

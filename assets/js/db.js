@@ -12,9 +12,9 @@
 
 const DB_NAME = 'YamaguchiDB';
 // Faz as versões anteriores fecharem a conexão antes de aplicar as regras do piloto.
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const CHAVE_REVISAO = 'revisaoInventario';
-const VERSAO_BACKUP = '1.0';
+const VERSAO_BACKUP = '1.1';
 
 // ============================================================
 // CACHE DA CONEXÃO IDB
@@ -78,6 +78,9 @@ function abrirBanco() {
 
             if (!db.objectStoreNames.contains('configuracoes')) {
                 db.createObjectStore('configuracoes');
+            }
+            if (event.oldVersion < 5) {
+                event.target.transaction.objectStore('movimentos').createIndex('referencia', 'referencia', { unique: true });
             }
         };
 
@@ -188,11 +191,13 @@ function validarSaldos({ qtd_atual, qtd_minima }) {
 }
 
 /** Aplica os campos editados à versão atual do registro. */
-function atualizarFerramenta(original, alteracoes) {
-    return gravarInventario(['ferramentas'], (tx, resultado, executar) => {
+function atualizarFerramenta(original, alteracoes, ajuste) {
+    return gravarInventario(['ferramentas', 'movimentos'], (tx, resultado, executar) => {
         const store = tx.objectStore('ferramentas');
         const request = store.get(original.id);
-        request.onsuccess = () => executar(() => {
+        const movimentos = tx.objectStore('movimentos');
+        const historico = movimentos.index('ferramenta_id').getAll(original.id);
+        historico.onsuccess = () => executar(() => {
             const atual = request.result;
             verificarIdentidadeFerramenta(atual, original);
             if (Object.keys(alteracoes).some(campo => atual[campo] !== original[campo])) {
@@ -200,6 +205,22 @@ function atualizarFerramenta(original, alteracoes) {
             }
             const registro = { ...atual, ...alteracoes };
             validarSaldos(registro);
+            if (registro.unidade !== atual.unidade && calcularSaidasAbertas(ordenarMovimentos(historico.result)).length) {
+                throw new Error('Encerre as retiradas em aberto antes de alterar a unidade.');
+            }
+            const delta = registro.qtd_atual - atual.qtd_atual;
+            if (delta) {
+                if (!ajuste?.responsavel?.trim() || !ajuste?.motivo?.trim()) {
+                    throw new Error('Informe o responsável e o motivo do ajuste.');
+                }
+                movimentos.add({
+                    ferramenta_id: atual.id, ferramenta_codigo: registro.codigo, ferramenta_nome: registro.nome,
+                    natureza: 'ajuste', tipo: delta > 0 ? 'entrada' : 'saida', quantidade: Math.abs(delta),
+                    saldo_anterior: atual.qtd_atual, saldo_novo: registro.qtd_atual,
+                    responsavel: ajuste.responsavel.trim(), observacoes: ajuste.motivo.trim(),
+                    data_movimento: new Date().toISOString(),
+                });
+            }
             const gravacao = store.put(registro);
             resultado(() => gravacao.result);
         });
@@ -258,17 +279,21 @@ function ordenarMovimentos(movimentos) {
     });
 }
 
-// A mesma regra FIFO alimenta Em Uso e protege a exclusão do cadastro.
+// A fila antiga interpreta registros legados. Devoluções novas têm vínculo explícito.
 function calcularSaidasAbertas(movimentos) {
     const filas = new Map();
+    const retiradas = new Map();
     for (let i = movimentos.length - 1; i >= 0; i--) {
         const movimento = movimentos[i];
+        if (movimento.natureza && movimento.natureza !== 'retirada') continue;
         const id = movimento.ferramenta_id;
         if (!filas.has(id)) filas.set(id, { saidas: [], primeiraAberta: 0 });
         const fila = filas.get(id);
 
         if (movimento.tipo === 'saida') {
-            fila.saidas.push({ ...movimento });
+            const saida = { ...movimento };
+            retiradas.set(saida.id, saida);
+            if (!saida.natureza) fila.saidas.push(saida);
             continue;
         }
 
@@ -283,11 +308,13 @@ function calcularSaidasAbertas(movimentos) {
         }
     }
 
-    const abertas = [];
-    for (const fila of filas.values()) {
-        for (let i = fila.primeiraAberta; i < fila.saidas.length; i++) abertas.push(fila.saidas[i]);
+    // Devoluções explícitas são causais, mesmo quando o relógio retrocede.
+    for (const movimento of movimentos) {
+        if (movimento.natureza !== 'devolucao') continue;
+        const saida = retiradas.get(movimento.saida_id);
+        if (saida?.ferramenta_id === movimento.ferramenta_id) saida.quantidade -= movimento.quantidade;
     }
-    return ordenarMovimentos(abertas).reverse();
+    return ordenarMovimentos([...retiradas.values()].filter(saida => saida.quantidade > 0)).reverse();
 }
 
 function prepararMovimento(movimento) {
@@ -321,7 +348,19 @@ function registrarMovimentoNosStores(ferramentas, movimentos, ferramenta, movime
 
 /** Registra o movimento e atualiza o estoque na mesma transação. */
 function adicionarMovimento(dados, { ferramentaOriginal, ultimoMovimentoId } = {}) {
-    const movimento = prepararMovimento(dados);
+    const { referencia, saida_id, ...campos } = dados;
+    const natureza = saida_id === undefined ? (dados.tipo === 'saida' ? 'retirada' : 'reposicao') : 'devolucao';
+    const movimento = prepararMovimento({ ...campos, natureza });
+    if (referencia !== undefined) {
+        movimento.referencia = normalizarReferencia(referencia);
+        if (!movimento.referencia || movimento.referencia.length > 80) throw new Error('Informe uma referência de até 80 caracteres.');
+    }
+    if (natureza === 'devolucao') {
+        if (movimento.tipo !== 'entrada' || !Number.isSafeInteger(saida_id) || saida_id < 1) {
+            throw new Error('Selecione uma retirada válida para devolver.');
+        }
+        movimento.saida_id = saida_id;
+    }
     return gravarInventario(['movimentos', 'ferramentas'], (tx, resultado, executar) => {
         const ferramentas = tx.objectStore('ferramentas');
         const movimentos = tx.objectStore('movimentos');
@@ -331,18 +370,35 @@ function adicionarMovimento(dados, { ferramentaOriginal, ultimoMovimentoId } = {
             const request = registrarMovimentoNosStores(ferramentas, movimentos, ferramenta.result, movimento);
             resultado(() => request.result);
         };
-        if (ultimoMovimentoId === undefined) {
-            ferramenta.onsuccess = () => executar(gravar);
+        const conferirRetirada = () => {
+            if (natureza !== 'devolucao') return gravar();
+            const historico = movimentos.index('ferramenta_id').getAll(movimento.ferramenta_id);
+            historico.onsuccess = () => executar(() => {
+                const registros = historico.result;
+                if (ultimoMovimentoId !== undefined && registros.at(-1)?.id !== ultimoMovimentoId) {
+                    throw new Error('Os movimentos desta ferramenta mudaram. Confira as saídas em aberto antes de devolver.');
+                }
+                const aberta = calcularSaidasAbertas(ordenarMovimentos(registros)).find(saida => saida.id === saida_id);
+                if (!aberta || movimento.quantidade > aberta.quantidade) {
+                    throw new Error('A quantidade excede o saldo pendente da retirada selecionada.');
+                }
+                gravar();
+            });
+        };
+        if (!movimento.referencia) {
+            ferramenta.onsuccess = () => executar(conferirRetirada);
             return;
         }
-        const ultimo = movimentos.index('ferramenta_id').openKeyCursor(movimento.ferramenta_id, 'prev');
-        ultimo.onsuccess = () => executar(() => {
-            if (ultimo.result?.primaryKey !== ultimoMovimentoId) {
-                throw new Error('Os movimentos desta ferramenta mudaram. Confira as saídas em aberto antes de devolver.');
-            }
-            gravar();
+        const existente = movimentos.index('referencia').get(movimento.referencia);
+        existente.onsuccess = () => executar(() => {
+            if (existente.result) throw new Error('Esta referência já foi registrada. Confira o movimento no histórico.');
+            conferirRetirada();
         });
     });
+}
+
+function normalizarReferencia(referencia) {
+    return typeof referencia === 'string' ? referencia.trim().normalize('NFKC').toUpperCase() : '';
 }
 
 function contarMovimentosPorFerramenta(id) {
@@ -417,7 +473,7 @@ function validarBackup(dados) {
     const dataOpcional = valor => valor === undefined || valor === '' || dataCalendarioISO(valor);
 
     validarCamposBackup(dados, 'backup', {
-        versao: valor => valor === VERSAO_BACKUP,
+        versao: valor => [VERSAO_BACKUP, '1.0'].includes(valor),
         exportado_em: dataHoraISO,
         ferramentas: Array.isArray,
         movimentos: Array.isArray,
@@ -465,18 +521,49 @@ function validarBackup(dados) {
     });
 
     const idsMovimentos = new Set();
+    const referencias = new Set();
+    const registrosPorId = new Map();
+    const devolvidoPorSaida = new Map();
     let maiorIdHistorico = 0;
     let movimentosSemFerramenta = 0;
     dados.movimentos.forEach((movimento, i) => {
         const caminho = `movimentos[${i}]`;
         validarCamposBackup(movimento, caminho, camposMovimento);
+        const { natureza, referencia, saida_id, saldo_anterior, saldo_novo } = movimento;
+        const tipoValido = natureza === undefined || natureza === 'ajuste'
+            || natureza === (movimento.tipo === 'saida' ? 'retirada' : 'reposicao')
+            || (natureza === 'devolucao' && movimento.tipo === 'entrada' && inteiroPositivo(saida_id));
+        if (!tipoValido || (natureza !== 'devolucao' && saida_id !== undefined)) {
+            throw new Error('Natureza ou vínculo de movimento inválido no backup.');
+        }
+        if (natureza === 'ajuste' && (!saldo(saldo_anterior) || !saldo(saldo_novo)
+            || !texto(movimento.observacoes) || saldo_novo - saldo_anterior !==
+            (movimento.tipo === 'entrada' ? movimento.quantidade : -movimento.quantidade))) {
+            throw new Error('Ajuste inconsistente no backup.');
+        }
+        if (referencia !== undefined) {
+            if (!texto(referencia) || referencia.length > 80 || referencia !== normalizarReferencia(referencia)
+                || referencias.has(referencia)) throw new Error('Referência inválida ou repetida no backup.');
+            referencias.add(referencia);
+        }
         if (idsMovimentos.has(movimento.id)) throw new Error(`Backup inválido em ${caminho}.id. ID repetido.`);
         idsMovimentos.add(movimento.id);
+        registrosPorId.set(movimento.id, movimento);
         if (!idsFerramentas.has(movimento.ferramenta_id)) {
             movimentosSemFerramenta++;
             maiorIdHistorico = Math.max(maiorIdHistorico, movimento.ferramenta_id);
         }
     });
+    const baseSemDevolucoes = ordenarMovimentos(dados.movimentos.filter(m => m.natureza !== 'devolucao'));
+    const abertas = new Map(calcularSaidasAbertas(baseSemDevolucoes).map(m => [m.id, m.quantidade]));
+    for (const movimento of dados.movimentos) {
+        if (movimento.natureza !== 'devolucao') continue;
+        const saida = registrosPorId.get(movimento.saida_id);
+        const total = (devolvidoPorSaida.get(saida?.id) || 0) + movimento.quantidade;
+        if (!saida || saida.ferramenta_id !== movimento.ferramenta_id || saida.id >= movimento.id
+            || total > (abertas.get(saida.id) ?? 0)) throw new Error('Devolução sem retirada válida ou acima do saldo pendente no backup.');
+        devolvidoPorSaida.set(saida.id, total);
+    }
 
     const idParaReservar = maiorIdHistorico > maiorIdFerramenta ? maiorIdHistorico : 0;
     return { idParaReservar, movimentosSemFerramenta };
@@ -516,7 +603,7 @@ async function importarDados(dados, { revisao, copiaConfirmada = false } = {}) {
 }
 
 /** Semeia somente um inventário novo, em uma transação compartilhada entre abas. */
-function inicializarInventario(demoFerramentas, demoMovimentos) {
+function inicializarInventario(demoFerramentas) {
     return gravarInventario(['ferramentas', 'movimentos'], (tx, resultado, executar) => {
         const ferramentas = tx.objectStore('ferramentas');
         const movimentos = tx.objectStore('movimentos');
@@ -535,25 +622,11 @@ function inicializarInventario(demoFerramentas, demoMovimentos) {
             configuracoes.put(true, 'inventarioInicializado');
             if (!semear) return;
 
-            const cadastros = new Map();
             const data_cadastro = new Date().toISOString();
             for (const ferramenta of demoFerramentas) {
                 validarSaldos(ferramenta);
-                const registro = { ...ferramenta, data_cadastro };
-                cadastros.set(ferramenta.codigo, { registro, request: ferramentas.add(registro) });
+                ferramentas.add({ ...ferramenta, data_cadastro });
             }
-
-            // Esta contagem é executada depois de todos os cadastros da demonstração.
-            const cadastrosConcluidos = ferramentas.count();
-            cadastrosConcluidos.onsuccess = () => executar(() => {
-                for (const { ferramenta_cod, ...dados } of demoMovimentos) {
-                    const { registro, request } = cadastros.get(ferramenta_cod);
-                    const movimento = prepararMovimento({ ...dados, ferramenta_id: request.result });
-                    movimentos.add({
-                        ...movimento, ferramenta_nome: registro.nome, ferramenta_codigo: registro.codigo,
-                    });
-                }
-            });
         });
     });
 }

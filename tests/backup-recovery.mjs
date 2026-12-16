@@ -116,9 +116,9 @@ async function arquivoBaixado(prefixo) {
     return join(arquivos, nome);
 }
 
-async function selecionarBackup(cliente, arquivo) {
+async function selecionarBackup(cliente, arquivo, selector = '#input-importar') {
     const { root } = await cliente.call('DOM.getDocument');
-    const { nodeId } = await cliente.call('DOM.querySelector', { nodeId: root.nodeId, selector: '#input-importar' });
+    const { nodeId } = await cliente.call('DOM.querySelector', { nodeId: root.nodeId, selector });
     assert.notEqual(nodeId, 0);
     await cliente.call('DOM.setFileInputFiles', { nodeId, files: [arquivo] });
 }
@@ -127,8 +127,13 @@ async function confirmarRestauracao(cliente, arquivo) {
     await selecionarBackup(cliente, arquivo);
     await esperar(cliente, 'document.getElementById("modal-confirm").open', 'confirmação da restauração');
     if (await cliente.evaluate('!document.getElementById("confirm-backup").hidden')) {
+        const anteriores = await readdir(arquivos);
         await clicar(cliente, '#confirm-backup');
-        await clicar(cliente, '#confirm-backup-verificado input');
+        const nome = await until(async () => (await readdir(arquivos)).find(n =>
+            n.startsWith('yamaguchi_antes_restauracao_') && n.endsWith('.json') && !anteriores.includes(n)),
+        'novo download da salvaguarda');
+        await selecionarBackup(cliente, join(arquivos, nome), '#confirm-backup-verificado');
+        await esperar(cliente, '!document.getElementById("confirm-btn").disabled', 'salvaguarda conferida');
     }
     await clicar(cliente, '#confirm-btn');
     await esperar(cliente, '!document.getElementById("btn-importar-json").disabled', 'fim da restauração');
@@ -196,7 +201,7 @@ try {
     const copia = await arquivoBaixado('yamaguchi_backup_');
     const bytes = await readFile(copia);
     const { ferramentas, movimentos, versao, exportado_em } = JSON.parse(bytes);
-    assert.equal(versao, '1.0');
+    assert.equal(versao, '1.1');
     assert.ok(Number.isFinite(Date.parse(exportado_em)));
     assert.deepEqual({ ferramentas, movimentos }, esperado);
     const hash = somarHash(bytes);

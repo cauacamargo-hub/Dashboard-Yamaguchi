@@ -22,7 +22,7 @@ Para entregar ao cliente, inclua o [guia rápido do piloto](GUIA-DO-PILOTO.txt) 
 
 ## Acesso e piloto de 30 dias
 
-- **Encarregado** entra sem senha. Enquanto o prazo estiver ativo, cadastra ferramentas com saldo inicial, ajusta saldos, edita cadastros, registra entradas, saídas e devoluções, exclui cadastros sem saídas em aberto e restaura backups. Use movimentos quando precisar registrar a alteração no histórico.
+- **Encarregado** entra sem senha. Enquanto o prazo estiver ativo, cadastra ferramentas com saldo inicial, ajusta saldos, edita cadastros, registra reposições, saídas e devoluções, exclui cadastros sem saídas em aberto e restaura backups. O ajuste de saldo exige responsável e motivo e aparece no histórico com os valores anterior e novo.
 - **Administrador** usa senha para ativar, encerrar ou renovar o prazo do encarregado e para corrigir o relógio ou alterar a senha administrativa. Seu acesso à administração fica disponível após o vencimento do piloto.
 - O prazo de **30 dias de 24 horas** inicia no primeiro acesso do encarregado, salvo se o administrador já tiver ativado ou encerrado o período. Vencimento ou encerramento deixa o encarregado em **somente leitura**, com **Exportar CSV** e **Backup JSON** disponíveis. A renovação inicia um novo prazo de 30 dias.
 - Se o relógio ficar inconsistente, a gravação fica suspensa. Confira o horário do computador e use **Administrar prazo e senhas → Confirmar que o relógio foi corrigido**. Essa ação preserva as datas do piloto.
@@ -86,15 +86,16 @@ DashboardYamaguchi/
 
 ### Em Uso e Analytics
 
-- **Em Uso** exibe saídas pendentes, prazos de retorno e devolução rápida. Entradas abatem as saídas mais antigas da mesma ferramenta.
+- **Em Uso** exibe saídas pendentes e prazos de retorno. Use **Devolver** na retirada correspondente, informe a quantidade total ou parcial e use uma referência única. Reposições aumentam o estoque disponível. A regra de abatimento por ordem cronológica continua sendo usada para interpretar entradas legadas que já estavam gravadas sem vínculo.
+- **Referência da operação** identifica a mesma ficha ou retirada física em todas as abas do posto. Em uma ficha com várias linhas, use uma referência única por linha e por evento. Depois de uma interrupção, pesquise a referência em **Relatórios** antes de reenviar e reutilize o mesmo identificador. A proteção vale dentro do mesmo banco local.
 - **Analytics** agrega estoque, movimentações, fornecedores, máquinas e custos.
 
 ### 📊 Relatórios
 - Tabela paginada (15 por página) de todo o histórico
 - Filtros: texto livre, tipo (entrada/saída), data inicial, data final
 - **Exportar CSV**: baixa o histórico filtrado em formato compatível com Excel
-- **Backup JSON**: exporta ferramentas e movimentos no formato `.json` `1.0`. A cópia não inclui as credenciais nem as datas do piloto.
-- **Importar**: disponível para o encarregado ativo. O diálogo mostra nome, data do arquivo e contagens das duas bases. Se houver registros no painel, baixe e confirme que salvou o backup atual. Se outra aba alterar o inventário nesse intervalo, gere uma nova cópia. A restauração preserva saldos, histórico e movimentos de ferramentas excluídas.
+- **Backup JSON**: exporta ferramentas e movimentos no formato `1.1`. Confira se o download terminou e guarde a cópia fora do perfil. As credenciais e datas do piloto pertencem à instalação.
+- **Importar**: disponível para o encarregado ativo. Aceita os formatos `1.0` e `1.1`. O diálogo mostra nome, data do arquivo e contagens das duas bases. Se houver dados no painel, baixe o backup atual, escolha **Conferir arquivo salvo** e selecione o JSON que acabou de salvar. A gravação só é liberada após o conteúdo coincidir com a cópia atual. Se outra aba alterar o inventário nesse intervalo, gere uma nova cópia. A restauração substitui estoque e histórico e preserva movimentos de ferramentas excluídas.
 
 ---
 
@@ -168,3 +169,4 @@ node tests/backup-recovery.mjs 'C:/Program Files/Google/Chrome/Application/chrom
 - No vencimento, confira bloqueio de gravações, consulta e download de CSV e JSON. Simule recuo e avanço do relógio e verifique correção e renovação pelo administrador.
 - Em duas abas, encerre o prazo pelo administrador e verifique a recusa de gravação do encarregado. Enquanto o diálogo de restauração estiver aberto, registre um movimento em outra aba e verifique que a restauração pede um novo backup.
 - Restaure um JSON `1.0` em outra instalação e confira saldos, IDs e histórico. Confirme que senha, prazo e código de recuperação do destino continuam válidos.
+- Rode a bateria dedicada a devolução parcial, ajustes, concorrência por referência e salvaguarda de restauração com `node tests/browser-smoke.mjs '<executável do Chrome ou Edge>' --industrial-only`.

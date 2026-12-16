@@ -72,7 +72,7 @@ try {
         const backup = await baixar('#btn-exportar-json');
         const dados = JSON.parse(backup.conteudo);
         assert.deepEqual(Object.keys(dados).sort(), ['exportado_em', 'ferramentas', 'movimentos', 'versao']);
-        assert.equal(dados.versao, '1.0');
+        assert.equal(dados.versao, '1.1');
         assert.deepEqual({ ferramentas: dados.ferramentas, movimentos: dados.movimentos }, esperado);
         console.log(`PASS ${perfil} vencido: gravação e importação bloqueadas; consulta, CSV e JSON disponíveis`);
         return backup;
@@ -89,12 +89,12 @@ try {
     console.log(`${versao} · index.html offline · banco novo vazio`);
 
     const id = await pagina.evaluate(() => DB.adicionarFerramenta({ ...DEMO_FERRAMENTAS[0], codigo: 'QA-OFFLINE', qtd_atual: 4 }));
-    await pagina.evaluate(id => DB.obterFerramenta(id).then(f => DB.atualizarFerramenta(f, { qtd_atual: 5 })), id);
+    await pagina.evaluate(id => DB.obterFerramenta(id).then(f => DB.atualizarFerramenta(f, { qtd_atual: 5 }, { responsavel: "QA", motivo: "Contagem" })), id);
     await gravar(id, 'saida', 3);
     await gravar(id, 'entrada', 1);
     const esperado = await pagina.evaluate(() => DB.lerInventario());
     assert.equal(esperado.ferramentas[0].qtd_atual, 3);
-    assert.equal(esperado.movimentos.length, 2);
+    assert.equal(esperado.movimentos.length, 3);
     assert.equal(await pagina.evaluate(() => Acesso.resumo().expiraEm), INICIO + TRINTA_DIAS);
     await el('#acesso-bloquear').click();
     await entrar('admin', senhaAdmin);
@@ -132,10 +132,12 @@ try {
     await el('#input-importar').setInputFiles({ name: backup.nome, mimeType: 'application/json', buffer: backup.conteudo });
     await el('#modal-confirm[open]').waitFor();
     assert.equal(await el('#confirm-btn').isDisabled(), true);
-    const salvaguarda = JSON.parse((await baixar('#confirm-backup')).conteudo);
+    const arquivoSalvaguarda = await baixar('#confirm-backup');
+    const salvaguarda = JSON.parse(arquivoSalvaguarda.conteudo);
     assert.equal(salvaguarda.ferramentas[0].qtd_atual, 8);
-    assert.equal(salvaguarda.movimentos.length, 3);
-    await el('#confirm-backup-verificado input').check();
+    assert.equal(salvaguarda.movimentos.length, 4);
+    await el('#confirm-backup-verificado').setInputFiles({ name: arquivoSalvaguarda.nome, mimeType: 'application/json', buffer: arquivoSalvaguarda.conteudo });
+    await pagina.waitForFunction(() => !document.querySelector('#confirm-btn').disabled);
     await el('#confirm-btn').click();
     await pagina.waitForFunction(() => !document.querySelector('#btn-importar-json').disabled);
     assert.deepEqual(await pagina.evaluate(() => DB.lerInventario()), esperado);
@@ -149,7 +151,7 @@ try {
     assert.equal(await pagina.evaluate(() => Acesso.resumo().estado), 'ativo');
     assert.deepEqual(requisicoes, []);
     assert.deepEqual(erros, []);
-    console.log('PASS JSON baixado, salvaguarda, restauração e recarga: saldo 3, dois movimentos, mesmos IDs, credenciais e prazos preservados, zero requisições HTTP(S)');
+    console.log('PASS JSON baixado, salvaguarda, restauração e recarga: saldo 3, três registros de histórico, mesmos IDs, credenciais e prazos preservados, zero requisições HTTP(S)');
 } finally {
     await navegador.close();
 }

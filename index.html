@@ -280,7 +280,7 @@
                     <input type="radio" name="mov-tipo" value="saida" checked style="accent-color:var(--danger)"/> Saída
                   </label>
                   <label style="display:flex;align-items:center;gap:8px;padding:10px 14px;border:1.5px solid var(--border);border-radius:8px;cursor:pointer;font-weight:600;font-size:13px;transition:all .2s" id="lbl-entrada">
-                    <input type="radio" name="mov-tipo" value="entrada" style="accent-color:var(--success)"/> Entrada
+                    <input type="radio" name="mov-tipo" value="entrada" style="accent-color:var(--success)"/> Reposição
                   </label>
                 </div>
               </fieldset>
@@ -314,6 +314,11 @@
               <div class="form-group mb-16">
                 <label class="form-label" for="mov-obs">Observações</label>
                 <textarea class="form-control" id="mov-obs" rows="2" placeholder="Opcional..."></textarea>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="mov-referencia">Referência da operação</label>
+                <input class="form-control" id="mov-referencia" maxlength="80" required aria-describedby="mov-referencia-dica"/>
+                <div class="form-hint" id="mov-referencia-dica">Use uma referência única da ficha ou ordem. Em caso de reenvio, use a mesma referência.</div>
               </div>
               <button type="submit" class="btn btn-danger w-full" id="btn-registrar-mov">
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
@@ -608,8 +613,16 @@
       <p id="confirm-msg" style="color:var(--text-secondary);line-height:1.6"></p>
     </div>
     <div class="modal-footer">
+      <div id="confirm-quantidade" class="form-group" hidden>
+        <label class="form-label" for="confirm-quantidade-valor">Quantidade a devolver</label>
+        <input class="form-control" id="confirm-quantidade-valor" type="number" min="1" step="1"/>
+        <label class="form-label" for="confirm-referencia">Referência única da devolução</label>
+        <input class="form-control" id="confirm-referencia" maxlength="80"/>
+      </div>
       <button type="button" class="btn btn-ghost" id="confirm-backup" hidden>Baixar backup atual</button>
-      <label id="confirm-backup-verificado" hidden><input type="checkbox" disabled/> Confirmei que o arquivo foi salvo</label>
+      <button type="button" class="btn btn-ghost" id="confirm-verificar" hidden>Conferir arquivo salvo</button>
+      <input type="file" id="confirm-backup-verificado" accept=".json" hidden/>
+      <p id="confirm-backup-status" role="status" hidden></p>
       <button class="btn btn-ghost" id="confirm-cancel" autofocus>Cancelar</button>
       <button class="btn btn-danger" id="confirm-btn">Confirmar</button>
     </div>

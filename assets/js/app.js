@@ -27,22 +27,6 @@ const DEMO_FERRAMENTAS = [
 ];
 
 
-/** Movimentos fictícios para histórico inicial.
- * Referenciados por CÓDIGO da ferramenta (não índice) para ser robusto a reordenações.
- */
-const DEMO_MOVIMENTOS_OFFSET = [
-    { ferramenta_cod: 'INS-001', tipo: 'entrada', quantidade: 30, responsavel: 'João Silva',   maquina_destino: '',             observacoes: 'Compra inicial',              dias: -10 },
-    { ferramenta_cod: 'INS-001', tipo: 'saida',   quantidade: 6,  responsavel: 'Carlos Mota',  maquina_destino: 'Torno CNC #2', observacoes: '',                            dias: -8  },
-    { ferramenta_cod: 'INS-002', tipo: 'entrada', quantidade: 20, responsavel: 'João Silva',   maquina_destino: '',             observacoes: 'Compra',                      dias: -7  },
-    { ferramenta_cod: 'INS-002', tipo: 'saida',   quantidade: 15, responsavel: 'Ana Souza',    maquina_destino: 'Torno Conv #1',observacoes: '',                            dias: -4  },
-    { ferramenta_cod: 'FRE-001', tipo: 'entrada', quantidade: 5,  responsavel: 'João Silva',   maquina_destino: '',             observacoes: 'Reposição',                   dias: -6  },
-    { ferramenta_cod: 'FRE-001', tipo: 'saida',   quantidade: 3,  responsavel: 'Marcos Lima',  maquina_destino: 'Centro #1',    observacoes: 'Retorno previsto 5 dias',     dias: -2  },
-    { ferramenta_cod: 'MAC-001', tipo: 'entrada', quantidade: 6,  responsavel: 'João Silva',   maquina_destino: '',             observacoes: '',                            dias: -5  },
-    { ferramenta_cod: 'MAC-001', tipo: 'saida',   quantidade: 5,  responsavel: 'Ana Souza',    maquina_destino: 'Centro #2',    observacoes: '',                            dias: -1  },
-    { ferramenta_cod: 'BRO-001', tipo: 'entrada', quantidade: 12, responsavel: 'Carlos Mota',  maquina_destino: '',             observacoes: '',                            dias: -3  },
-    { ferramenta_cod: 'FLU-001', tipo: 'saida',   quantidade: 5,  responsavel: 'Marcos Lima',  maquina_destino: 'Torno Conv #1',observacoes: 'Reabastecimento',             dias:  0  },
-];
-
 // ============================================================
 // ESTADO GLOBAL DA APLICAÇÃO
 // ============================================================
@@ -337,7 +321,7 @@ function solicitarTexto(titulo, instrucao = '', placeholder = '') {
 }
 
 /** Retorna true ao confirmar, ou false ao cancelar. */
-function confirmar(titulo, mensagem, txtConfirmar = 'Confirmar', baixarBackup) {
+function confirmar(titulo, mensagem, txtConfirmar = 'Confirmar', copia, limiteQuantidade) {
     const overlay = document.getElementById('modal-confirm');
     if (overlay.open) return Promise.resolve(false);
     const botao = document.getElementById('confirm-btn');
@@ -345,28 +329,61 @@ function confirmar(titulo, mensagem, txtConfirmar = 'Confirmar', baixarBackup) {
     document.getElementById('confirm-title').textContent = titulo;
     document.getElementById('confirm-msg').textContent = mensagem;
     botao.textContent = txtConfirmar;
-    backup.hidden = !baixarBackup;
+    const verificar = document.getElementById('confirm-verificar');
+    const status = document.getElementById('confirm-backup-status');
+    backup.hidden = !copia;
+    verificar.hidden = !copia;
+    status.hidden = !copia;
+    status.textContent = '';
     const verificacao = document.getElementById('confirm-backup-verificado');
-    const caixa = verificacao.querySelector('input');
-    verificacao.hidden = !baixarBackup;
-    caixa.checked = false;
-    caixa.disabled = Boolean(baixarBackup);
-    botao.disabled = Boolean(baixarBackup);
-    caixa.onchange = () => { botao.disabled = !caixa.checked; };
-    backup.onclick = baixarBackup ? () => {
+    verificacao.value = '';
+    verificar.onclick = () => verificacao.click();
+    const grupoQuantidade = document.getElementById('confirm-quantidade');
+    const quantidade = document.getElementById('confirm-quantidade-valor');
+    const referencia = document.getElementById('confirm-referencia');
+    grupoQuantidade.hidden = limiteQuantidade === undefined;
+    quantidade.max = limiteQuantidade ?? '';
+    quantidade.value = limiteQuantidade ?? '';
+    referencia.value = '';
+    const conferirQuantidade = () => {
+        botao.disabled = !quantidade.value || !quantidade.validity.valid || !referencia.value.trim();
+    };
+    quantidade.oninput = referencia.oninput = limiteQuantidade === undefined ? null : conferirQuantidade;
+    botao.disabled = Boolean(copia);
+    if (limiteQuantidade !== undefined) conferirQuantidade();
+    let verificarVersao = 0;
+    verificacao.onchange = async () => {
+        const versao = ++verificarVersao;
+        const arquivo = verificacao.files[0];
+        verificacao.value = '';
+        botao.disabled = true;
+        let igual = false;
         try {
-            baixarBackup();
-            caixa.disabled = false;
-            caixa.focus();
+            igual = Boolean(arquivo && copia && await arquivo.text() === copia.texto);
+        } catch {
+            // Arquivo ilegível não permite sobrescrever o inventário.
+        }
+        if (versao !== verificarVersao || !overlay.open) return;
+        botao.disabled = !igual;
+        status.textContent = igual ? 'Cópia do inventário atual conferida.' :
+            'O arquivo não corresponde à cópia atual. Baixe e selecione novamente o JSON salvo.';
+    };
+    backup.onclick = copia ? () => {
+        try {
+            baixarArquivo(new Blob([copia.texto], { type: 'application/json' }), copia.nome);
+            if (botao.disabled) status.textContent = 'Após salvar, selecione o arquivo em Conferir arquivo salvo.';
         } catch (err) {
             mostrarErroGranular(err, 'relatorios-exportar-json');
         }
     } : null;
     return abrirDialogo(overlay, {
         confirmar: botao, cancelar: document.getElementById('confirm-cancel'),
-    }).finally(() => {
+    }).then(ok => ok && limiteQuantidade !== undefined
+        ? { quantidade: quantidade.valueAsNumber, referencia: referencia.value }
+        : ok).finally(() => {
+        verificarVersao++;
         backup.onclick = null;
-        caixa.onchange = null;
+        verificar.onclick = verificacao.onchange = quantidade.oninput = referencia.oninput = null;
     });
 }
 
@@ -605,10 +622,15 @@ function badgeEstoque(f) {
     return `<span class="badge badge-ok"><span class="badge-dot"></span>Normal</span>`;
 }
 
-function preencherBadgeMovimento(badge, tipo) {
-    const entrada = tipo === 'entrada';
+function rotuloMovimento({ tipo, natureza }) {
+    return { reposicao: 'Reposição', devolucao: 'Devolução', ajuste: 'Ajuste' }[natureza]
+        || (tipo === 'entrada' ? 'Entrada' : 'Saída');
+}
+
+function preencherBadgeMovimento(badge, movimento) {
+    const entrada = movimento.tipo === 'entrada';
     badge.classList.add(entrada ? 'badge-entrada' : 'badge-saida');
-    badge.append(entrada ? 'Entrada' : 'Saída');
+    badge.append(rotuloMovimento(movimento));
 }
 
 /** Atualiza o badge de alerta na sidebar */
@@ -632,24 +654,6 @@ function atualizarBadgeSidebar(ferramentas) {
 // ============================================================
 
 /** Popula o banco com dados fictícios para demonstração */
-function inicializarDados() {
-    const agora = new Date();
-    const movimentos = DEMO_MOVIMENTOS_OFFSET.map(({ dias, ...movimento }) => {
-        const data = new Date(agora);
-        data.setDate(data.getDate() + dias);
-        data.setHours(6 + Math.floor(Math.random() * 10), Math.floor(Math.random() * 60), 0, 0);
-        if (data > agora) data.setTime(agora.getTime());
-        const retorno = new Date(data);
-        retorno.setDate(retorno.getDate() + 5);
-        return {
-            ...movimento,
-            data_movimento: data.toISOString(),
-            previsao_retorno: movimento.tipo === 'saida' ? dataLocalISO(retorno) : '',
-        };
-    });
-    return DB.inicializarInventario(DEMO_FERRAMENTAS, movimentos);
-}
-
 /** Atualiza a data exibida no topbar */
 function atualizarDataTopbar() {
     const el = document.getElementById('topbar-date');
@@ -733,7 +737,7 @@ async function inicializar() {
         const sessao = Acesso.sessao();
         demonstracao.disabled = true;
         try {
-            const carregou = await inicializarDados();
+            const carregou = await DB.inicializarInventario(DEMO_FERRAMENTAS);
             if (sessao !== Acesso.sessao()) return;
             mostrarToast(carregou ? 'Dados de demonstração carregados.' : 'Use uma base nova para carregar a demonstração.', carregou ? 'success' : 'warning');
             if (carregou) await inventarioAlterado();

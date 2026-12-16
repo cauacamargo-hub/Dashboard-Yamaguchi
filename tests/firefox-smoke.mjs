@@ -66,6 +66,7 @@ try {
     await pagina.locator('input[name="mov-tipo"][value="saida"]').evaluate(input => input.click());
     await pagina.locator('#mov-quantidade').fill('2');
     await pagina.locator('#mov-responsavel').fill('João QA');
+    await pagina.locator('#mov-referencia').fill('QA-SMOKE-01');
     await pagina.locator('#mov-maquina').fill('Centro #1');
     await pagina.locator('#btn-registrar-mov').click();
     await pagina.waitForFunction(async id => (await DB.obterFerramenta(id)).qtd_atual === 0, ferramenta.id);
@@ -95,8 +96,11 @@ try {
     assert.equal(await pagina.evaluate(() => DB.listarFerramentas().then(fs => fs.length)), 10);
 
     await selecionarBackup(vazio);
-    await Promise.all([pagina.waitForEvent('download'), pagina.locator('#confirm-backup').click()]);
-    await pagina.locator('#confirm-backup-verificado input').check();
+    const [salvaguarda] = await Promise.all([pagina.waitForEvent('download'), pagina.locator('#confirm-backup').click()]);
+    await pagina.locator('#confirm-backup-verificado').setInputFiles({
+        name: salvaguarda.suggestedFilename(), mimeType: 'application/json', buffer: await readFile(await salvaguarda.path()),
+    });
+    await pagina.waitForFunction(() => !document.getElementById('confirm-btn').disabled);
     await pagina.locator('#confirm-btn').click();
     await pagina.waitForFunction(() => !document.getElementById('btn-importar-json').disabled);
     await pagina.reload();

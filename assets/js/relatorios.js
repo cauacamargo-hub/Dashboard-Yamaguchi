@@ -98,7 +98,8 @@ window.Relatorios = {
                 (m.ferramenta_nome || '').toLowerCase().includes(busca) ||
                 (m.ferramenta_codigo || '').toLowerCase().includes(busca) ||
                 (m.responsavel || '').toLowerCase().includes(busca) ||
-                (m.maquina_destino || '').toLowerCase().includes(busca)
+                (m.maquina_destino || '').toLowerCase().includes(busca) ||
+                (m.referencia || '').toLowerCase().includes(busca)
             )) return false;
 
             return true;
@@ -163,12 +164,12 @@ window.Relatorios = {
                 data.textContent = formatarData(m.data_movimento);
                 codigo.textContent = m.ferramenta_codigo || '—';
                 ferramenta.firstElementChild.textContent = m.ferramenta_nome || '—';
-                preencherBadgeMovimento(tipo.firstElementChild, m.tipo);
+                preencherBadgeMovimento(tipo.firstElementChild, m);
                 quantidade.textContent = m.quantidade;
                 responsavel.textContent = m.responsavel || '—';
                 maquina.textContent = m.maquina_destino || '—';
-                observacoes.title = m.observacoes || '';
-                observacoes.textContent = m.observacoes || '—';
+                observacoes.title = this.detalhesMovimento(m);
+                observacoes.textContent = observacoes.title || '—';
                 return linha;
             });
             tbody.replaceChildren(...linhas);
@@ -196,7 +197,16 @@ window.Relatorios = {
         this.renderizarTabela();
     },
 
-    /** Exporta o histórico filtrado como CSV */
+    /** Descreve os vínculos e a auditoria para a tabela e o CSV. */
+    detalhesMovimento(movimento) {
+        const partes = [movimento.observacoes];
+        if (movimento.natureza === 'ajuste') partes.push('Saldo: ' + movimento.saldo_anterior + ' → ' + movimento.saldo_novo);
+        if (movimento.saida_id) partes.push('Retirada #' + movimento.saida_id);
+        if (movimento.referencia) partes.push('Referência: ' + movimento.referencia);
+        return partes.filter(Boolean).join(' · ');
+    },
+
+    /** Exporta o histórico filtrado como CSV. */
     exportarCSV() {
         if (Acesso.sessao()?.papel !== 'encarregado') return;
         if (_rel.filtrados.length === 0) {
@@ -209,11 +219,11 @@ window.Relatorios = {
             formatarData(m.data_movimento),
             m.ferramenta_codigo || '',
             m.ferramenta_nome   || '',
-            m.tipo === 'entrada' ? 'Entrada' : 'Saída',
+            rotuloMovimento(m),
             m.quantidade,
             m.responsavel       || '',
             m.maquina_destino   || '',
-            m.observacoes       || '',
+            this.detalhesMovimento(m),
         ].map(celulaCSV).join(';'));
 
         const csv  = '\uFEFF' + [cabecalho.join(';'), ...linhas].join('\r\n'); // BOM para Excel
@@ -230,7 +240,7 @@ window.Relatorios = {
             const dados = await DB.exportarDados();
             if (sessao !== Acesso.sessao()) return;
             this.baixarJSON(dados, arquivo);
-            mostrarToast('Backup completo exportado com sucesso!', 'success');
+            mostrarToast('Download solicitado. Confira se o Backup JSON foi salvo.', 'info');
         } catch (err) {
             mostrarErroGranular(err, 'relatorios-exportar-json');
         }
@@ -276,7 +286,10 @@ window.Relatorios = {
                 'Restaurar Backup',
                 resumo + '\n\nA restauração substituirá todo o estoque e o histórico atuais.',
                 'Restaurar',
-                existentes ? () => this.baixarJSON(backup, `yamaguchi_antes_restauracao_${this._dataArquivo()}.json`) : null
+                existentes ? {
+                    texto: JSON.stringify(backup, null, 2),
+                    nome: `yamaguchi_antes_restauracao_${this._dataArquivo()}.json`,
+                } : null
             );
             if (!ok || sessao !== Acesso.sessao()) return;
 
@@ -297,11 +310,13 @@ window.Relatorios = {
         }
     },
 
-    /** Formata a data atual para nome de arquivo: YYYYMMDD_HHMM */
+    /** Inclui segundos e milissegundos para distinguir cópias do mesmo minuto. */
     _dataArquivo() {
         const agora = new Date();
         const hora = String(agora.getHours()).padStart(2, '0');
         const minuto = String(agora.getMinutes()).padStart(2, '0');
-        return `${dataLocalISO(agora).replace(/-/g, '')}_${hora}${minuto}`;
+        const segundo = String(agora.getSeconds()).padStart(2, '0');
+        const milissegundo = String(agora.getMilliseconds()).padStart(3, '0');
+        return `${dataLocalISO(agora).replace(/-/g, '')}_${hora}${minuto}${segundo}_${milissegundo}`;
     }
 };

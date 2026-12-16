@@ -154,7 +154,7 @@ window.Dashboard = {
             data.textContent = formatarData(m.data_movimento);
             ferramenta.firstElementChild.textContent = m.ferramenta_nome || '—';
             ferramenta.lastElementChild.textContent = m.ferramenta_codigo || '';
-            preencherBadgeMovimento(tipo.firstElementChild, m.tipo);
+            preencherBadgeMovimento(tipo.firstElementChild, m);
             quantidade.textContent = m.quantidade;
             responsavel.textContent = m.responsavel || '—';
             return linha;

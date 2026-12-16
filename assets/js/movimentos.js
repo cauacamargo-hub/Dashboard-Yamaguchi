@@ -61,10 +61,6 @@ window.Movimentos = {
         // Registra listeners com gerenciador robusto
         const listeners = [
             { element: selFerramenta, event: 'change', handler: () => this.atualizarInfoEstoque() },
-            { element: form, event: 'submit', handler: (e) => {
-                e.preventDefault();
-                this.registrar();
-            }},
             { element: btnLimpar, event: 'click', handler: () => {
                 form.reset();
                 this.atualizarTipo();
@@ -131,7 +127,7 @@ window.Movimentos = {
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
                     <line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>
                 </svg>
-                Registrar Entrada`;
+                Registrar Reposição`;
         }
 
         this.atualizarInfoEstoque();
@@ -140,6 +136,10 @@ window.Movimentos = {
     /** Valida e registra o movimento no banco */
     async registrar() {
         const btnReg = document.getElementById('btn-registrar-mov');
+        if (!App.pageControllers.movimentos) {
+            mostrarToast('Aguarde a atualização do estoque para registrar o movimento.', 'warning');
+            return;
+        }
         if (btnReg.disabled || !Acesso.podeGravar()) return;
         const ferramenta = document.getElementById('mov-ferramenta').selectedOptions[0];
         const tipo        = document.querySelector('input[name="mov-tipo"]:checked')?.value;
@@ -149,6 +149,7 @@ window.Movimentos = {
         const maquina     = tipo === 'saida' ? document.getElementById('mov-maquina').value.trim() : '';
         const retorno     = tipo === 'saida' ? document.getElementById('mov-retorno').value : '';
         const obs         = document.getElementById('mov-obs').value.trim();
+        const referencia  = document.getElementById('mov-referencia').value;
 
         // Validações rigorosas para evitar corrupção de dados
         if (!tipo) {
@@ -190,9 +191,10 @@ window.Movimentos = {
                 maquina_destino:  maquina,
                 previsao_retorno: retorno,
                 observacoes:      obs,
+                referencia,
             }, { ferramentaOriginal: { data_cadastro: ferramenta.dataset.cadastro } });
 
-            const tipoLabel = tipo === 'entrada' ? 'Entrada' : 'Saída';
+            const tipoLabel = tipo === 'entrada' ? 'Reposição' : 'Saída';
             mostrarToast(`${tipoLabel} registrada com sucesso!`, tipo === 'entrada' ? 'success' : 'info');
 
             // Recarrega tudo para atualizar estoque e lista
@@ -238,7 +240,7 @@ window.Movimentos = {
             data.textContent = formatarData(m.data_movimento);
             ferramenta.firstElementChild.textContent = m.ferramenta_nome || '—';
             ferramenta.lastElementChild.textContent = m.ferramenta_codigo || '';
-            preencherBadgeMovimento(tipo.firstElementChild, m.tipo);
+            preencherBadgeMovimento(tipo.firstElementChild, m);
             quantidade.textContent = m.quantidade;
             responsavel.textContent = m.responsavel || '—';
             maquina.textContent = m.maquina_destino || '—';
@@ -247,3 +249,8 @@ window.Movimentos = {
         tbody.replaceChildren(...linhas);
     }
 };
+
+document.getElementById('form-movimento').addEventListener('submit', evento => {
+    evento.preventDefault();
+    if (App.paginaAtual === 'movimentos') Movimentos.registrar();
+});

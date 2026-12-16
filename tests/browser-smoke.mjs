@@ -106,6 +106,18 @@ try {
         el.value = ${JSON.stringify(value)};
         el.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true }));
     })()`);
+    const conferirSalvaguarda = async () => {
+        const anteriores = await readdir(downloads).catch(() => []);
+        await click('#confirm-backup');
+        assert.equal(await run('document.getElementById("confirm-btn").disabled'), true);
+        const nome = await until(async () => (await readdir(downloads)).find(n =>
+            n.startsWith('yamaguchi_antes_restauracao_') && n.endsWith('.json') && !anteriores.includes(n)),
+        'novo download da salvaguarda');
+        const { root } = await call('DOM.getDocument');
+        const { nodeId } = await call('DOM.querySelector', { nodeId: root.nodeId, selector: '#confirm-backup-verificado' });
+        await call('DOM.setFileInputFiles', { nodeId, files: [join(downloads, nome)] });
+        await waitFor('!document.getElementById("confirm-btn").disabled', 'salvaguarda conferida');
+    };
     const escape = async () => {
         await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
         await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
@@ -167,7 +179,7 @@ try {
         await op(mover('saida'));
         await assert.rejects(run(`DB.obterFerramenta(${id}).then(f => DB.excluirFerramenta(f, true))`), /saídas em aberto/);
         await op(mover('entrada'));
-        await run(`DB.obterFerramenta(${id}).then(f => DB.atualizarFerramenta(f, { qtd_atual: 4 }))`);
+        await run(`DB.obterFerramenta(${id}).then(f => DB.atualizarFerramenta(f, { qtd_atual: 4 }, { responsavel: "QA", motivo: "Contagem" }))`);
 
         await run('navegarPara("relatorios")');
         await run(`(async () => {
@@ -180,9 +192,7 @@ try {
         })()`);
         await waitFor('document.getElementById("modal-confirm").open', 'diálogo de restauração do piloto');
         assert.equal(await run('document.getElementById("confirm-btn").disabled'), true);
-        await click('#confirm-backup');
-        assert.equal(await run('document.querySelector("#confirm-backup-verificado input").disabled'), false);
-        await click('#confirm-backup-verificado input');
+        await conferirSalvaguarda();
         assert.equal(await run('document.getElementById("confirm-btn").disabled'), false);
         const revisao = await run('DB.prepararRestauracao().then(copia => copia.revisao)');
         await op(mover('entrada'));
@@ -269,7 +279,7 @@ try {
             req.onsuccess = () => { req.result.close(); resolve(); };
         })`);
         await navigate(legado, 0);
-        assert.equal(await run('abrirBanco().then(db => db.version)'), 4);
+        assert.equal(await run('abrirBanco().then(db => db.version)'), 5);
         assert.equal(await run('Acesso.resumo().expiraEm'), prazoAntigo);
         assert.equal(await run('Acesso.resumo().estado'), 'expirado');
         await assert.rejects(run('DB.adicionarFerramenta(DEMO_FERRAMENTAS[0])'), /somente leitura/);
@@ -436,14 +446,132 @@ try {
         await run('new Promise(resolve => chrome.settingsPrivate.setDefaultZoom(1, resolve))');
     }
 
-    if (process.argv.includes('--pilot-only')) {
+    if (process.argv.includes('--industrial-only')) {
+        const url = `http://127.0.0.1:${server.address().port}/`;
+        await navigate(url, 0);
+        const alvo = await (await fetch(endpoint + '/json/new?about:blank', { method: 'PUT' })).json();
+        const outra = await connect(alvo);
+        clients.push(outra);
+        await outra.call('Page.navigate', { url });
+        await entrarComoEncarregado(outra.evaluate);
+        const id = await run('DB.adicionarFerramenta({ ...DEMO_FERRAMENTAS[0], codigo: "QA-INDUSTRIAL", qtd_atual: 10 })');
+        const movimento = (tipo, b) => `DB.adicionarMovimento({
+            ferramenta_id: ${id}, tipo: ${JSON.stringify(tipo)}, responsavel: "QA", ...${JSON.stringify(b)}
+        })`;
+        const ler = () => run(`DB.lerInventario().then(d => ({
+            saldo: d.ferramentas.find(f => f.id === ${id}).qtd_atual,
+            abertas: calcularSaidasAbertas(d.movimentos).map(m => [m.id, m.quantidade]),
+            movimentos: d.movimentos
+        }))`);
+        const a = await run(movimento('saida', { quantidade: 3, referencia: 'RET-A', maquina_destino: 'A' }));
+        const b = await run(movimento('saida', { quantidade: 2, referencia: 'RET-B', maquina_destino: 'B' }));
+        await run(movimento('entrada', { quantidade: 2, referencia: 'COMPRA' }));
+        assert.deepEqual((await ler()).abertas, [[a, 3], [b, 2]]);
+        await assert.rejects(run(movimento('entrada', { quantidade: 3, saida_id: b })), /excede/);
+        await run(movimento('entrada', { quantidade: 1, saida_id: b, data_movimento: '2000-01-01T00:00:00.000Z', referencia: 'DEV-B1' }));
+        assert.deepEqual((await ler()).abertas, [[a, 3], [b, 1]]);
+        await run('navegarPara("emuso")');
+        await waitFor(`document.querySelector('[data-saida-id="${b}"]')`, 'retirada B');
+        await click(`[data-saida-id="${b}"]`);
+        await set('confirm-referencia', 'DEV-B2');
+        await set('confirm-quantidade-valor', '2');
+        assert.equal(await run('document.getElementById("confirm-btn").disabled'), true);
+        await set('confirm-quantidade-valor', '1');
+        await click('#confirm-btn');
+        await waitFor('document.getElementById("modal-input-texto").open', 'responsável pela devolução');
+        await set('modal-input-field', 'Operador QA');
+        await click('#modal-input-ok');
+        await waitFor(`DB.listarMovimentos().then(ms => ms.some(m => m.referencia === 'DEV-B2' && m.saida_id === ${b}))`, 'devolução da segunda unidade de B');
+        assert.deepEqual((await ler()).abertas, [[a, 3]]);
+        console.log('PASS reposição mantém retiradas, devolução parcial vinculada a B, excesso recusado e horário anterior à saída');
+
+        await assert.rejects(run(`DB.obterFerramenta(${id}).then(f => DB.atualizarFerramenta(f, { unidade: 'kg' }))`), /alterar a unidade/);
+        await assert.rejects(run(`DB.obterFerramenta(${id}).then(f => DB.excluirFerramenta(f, true))`), /saídas em aberto/);
+        const saldoAnterior = (await ler()).saldo;
+        await run('navegarPara("ferramentas")');
+        await waitFor('document.querySelector("[aria-label=\\"Editar QA-INDUSTRIAL\\"]")', 'editar cadastro industrial');
+        await click('[aria-label="Editar QA-INDUSTRIAL"]');
+        await waitFor('document.getElementById("overlay-ferramenta").open', 'cadastro industrial aberto');
+        await set('fer-qtd-atual', '40');
+        await click('#btn-salvar-fer');
+        for (const valor of ['Operador QA', 'Contagem de bancada']) {
+            await waitFor('document.getElementById("modal-input-texto").open', 'dados de auditoria do ajuste');
+            await set('modal-input-field', valor);
+            await click('#modal-input-ok');
+        }
+        await waitFor('!document.getElementById("overlay-ferramenta").open', 'ajuste salvo');
+        const ajuste = (await ler()).movimentos.find(m => m.natureza === 'ajuste');
+        assert.deepEqual([ajuste.saldo_anterior, ajuste.saldo_novo, ajuste.responsavel, ajuste.observacoes],
+            [saldoAnterior, 40, 'Operador QA', 'Contagem de bancada']);
+        assert.deepEqual((await ler()).abertas, [[a, 3]]);
+        console.log('PASS ajuste audita saldo anterior/novo, responsável e motivo e preserva a retirada aberta');
+
+        const resultados = await Promise.allSettled([
+            run(movimento('saida', { quantidade: 1, referencia: ' FICHA-009 ' })),
+            outra.evaluate(movimento('saida', { quantidade: 1, referencia: 'ficha-009' })),
+        ]);
+        assert.equal(resultados.filter(r => r.status === 'fulfilled').length, 1);
+        assert.match(resultados.find(r => r.status === 'rejected').reason.message, /referência já foi registrada/);
+        assert.equal((await ler()).saldo, 39);
+        console.log('PASS duas abas, mesma referência normalizada, uma saída e um único débito');
+
+        const envioPrematuro = await run(`(async () => {
+            await navegarPara('movimentos');
+            const form = document.getElementById('form-movimento');
+            document.getElementById('mov-ferramenta').value = '${id}';
+            document.getElementById('mov-quantidade').value = '1';
+            document.getElementById('mov-responsavel').value = 'QA';
+            document.getElementById('mov-referencia').value = 'ENVIO-PREMATURO';
+            await navegarPara('dashboard');
+            const carregar = navegarPara('movimentos');
+            const ativoNoEnvio = Boolean(App.pageControllers.movimentos);
+            form.requestSubmit();
+            const aviso = document.getElementById('toast-container').textContent;
+            await carregar;
+            return { ativoNoEnvio, aviso, mesmaPagina: location.href === ${JSON.stringify(url)} };
+        })()`);
+        assert.equal(envioPrematuro.ativoNoEnvio, false);
+        assert.equal(envioPrematuro.mesmaPagina, true);
+        assert.match(envioPrematuro.aviso, /Aguarde a atualização/);
+        assert.equal((await ler()).saldo, 39);
+        console.log('PASS envio durante reabertura avisa, conserva formulário e não navega nem altera o saldo');
+
+        await run('navegarPara("relatorios")');
+        await waitFor('App.pageControllers.relatorios', 'relatórios prontos');
+        await run(`(() => {
+            const arquivo = new File([JSON.stringify({
+                versao: '1.0', exportado_em: new Date().toISOString(), ferramentas: [], movimentos: [],
+            })], 'vazio-legado.json');
+            void Relatorios.importarJSON(arquivo);
+        })()`);
+        await waitFor('document.getElementById("modal-confirm").open', 'validação da cópia antes de substituir');
+        await call('Page.setDownloadBehavior', { behavior: 'deny' });
+        await click('#confirm-backup');
+        assert.equal(await run('document.getElementById("confirm-btn").disabled'), true);
+        await run(`(() => {
+            const input = document.getElementById('confirm-backup-verificado');
+            const arquivos = new DataTransfer();
+            arquivos.items.add(new File(['{}'], 'copia-incorreta.json'));
+            input.files = arquivos.files;
+            input.dispatchEvent(new Event('change'));
+        })()`);
+        await waitFor('document.getElementById("confirm-backup-status").textContent.includes("não corresponde")', 'arquivo incorreto recusado');
+        assert.equal(await run('document.getElementById("confirm-btn").disabled'), true);
+        assert.equal((await ler()).saldo, 39);
+        await call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+        await conferirSalvaguarda();
+        await click('#confirm-btn');
+        await waitFor('!document.getElementById("btn-importar-json").disabled', 'restauração conferida');
+        assert.deepEqual(await run('DB.lerInventario()'), { ferramentas: [], movimentos: [] });
+        console.log('PASS download bloqueado e arquivo errado impedem sobrescrita; cópia correta permite restaurar backup legado');
+    } else if (process.argv.includes('--pilot-only')) {
         await testarPiloto();
     } else if (!process.argv.includes('--operational-only')) {
         await testarAcessibilidade();
     }
-    if (!process.argv.includes('--pilot-only') && !process.argv.includes('--accessibility-only')) {
+    if (!process.argv.some(arg => ['--pilot-only', '--accessibility-only', '--industrial-only'].includes(arg))) {
         await navigate(page, 9);
-        assert.equal(await run('DB.lerInventario().then(d => d.movimentos.length)'), 10);
+        assert.equal(await run('DB.lerInventario().then(d => d.movimentos.length)'), 0);
         assert.equal(await run('DB.listarFerramentas().then(f => f.find(f => f.codigo === "INS-001").qtd_atual)'), 24);
         assert.equal(await run('Chart.version'), '4.4.0');
 
@@ -489,6 +617,11 @@ try {
         await set('fer-qtd-atual', '12');
         await run(move('saida', 2));
         await click('#btn-salvar-fer');
+        for (const valor of ['Cacá', 'Contagem']) {
+            await waitFor('document.getElementById("modal-input-texto").open', 'audit adjustment');
+            await set('modal-input-field', valor);
+            await click('#modal-input-ok');
+        }
         await waitFor('document.querySelector("#overlay-ferramenta .toast")?.textContent.includes("alterada")', 'stale edit warning');
         assert.equal(await run(`DB.obterFerramenta(${id}).then(f => f.qtd_atual)`), 2);
         await escape();
@@ -514,6 +647,7 @@ try {
         await set('mov-ferramenta', String(id), 'change');
         await set('mov-quantidade', '1');
         await set('mov-responsavel', 'Cacá');
+        await set('mov-referencia', 'QA-ENTRADA-01');
         await set('mov-maquina', 'Ocultar na entrada');
         await set('mov-retorno', '2026-12-15');
         await click('input[name=mov-tipo][value=entrada]');
@@ -530,6 +664,7 @@ try {
         await waitFor('document.querySelector("#emuso-tbody tr button")', 'open movements');
         assert.ok(await run('[...document.querySelectorAll("#emuso-tbody tr")].some(tr => tr.textContent.includes("Vence em 0d"))'));
         await run(`[...document.querySelectorAll('#emuso-tbody tr')].find(tr => tr.textContent.includes('QA-01')).querySelector('button').click()`);
+        await set('confirm-referencia', 'QA-DEVOLUCAO-01');
         await click('#confirm-btn');
         await waitFor('document.getElementById("modal-input-texto").open', 'return contact');
         await set('modal-input-field', 'Cacá');
@@ -583,7 +718,7 @@ try {
 
         const large = {
             ...backup,
-            movimentos: Array.from({ length: 5000 }, (_, i) => ({ ...backup.movimentos[0], id: i + 1 })),
+            movimentos: Array.from({ length: 5000 }, (_, i) => ({ ...backup.movimentos.find(m => !m.referencia && m.natureza !== 'devolucao'), id: i + 1 })),
         };
         await chooseFile('\uFEFF' + JSON.stringify(large));
         await waitFor('document.getElementById("modal-confirm").open', 'large backup confirmation');
@@ -592,9 +727,7 @@ try {
         assert.equal(await run('DB.listarMovimentos().then(ms => ms.length)'), backup.movimentos.length);
         await chooseFile(JSON.stringify(large));
         await waitFor('document.getElementById("modal-confirm").open', 'retry the same filename');
-        await click('#confirm-backup');
-        await until(async () => (await readdir(downloads)).find(n => n.startsWith('yamaguchi_antes_restauracao_') && n.endsWith('.json')), 'pre-restore backup download');
-        await click('#confirm-backup-verificado input');
+        await conferirSalvaguarda();
         await click('#confirm-btn');
         await waitFor('!document.getElementById("btn-importar-json").disabled && !document.getElementById("modal-confirm").open', 'restored large backup');
         assert.match(await text('#rel-count'), /^0 registros/);
@@ -605,11 +738,10 @@ try {
         assert.equal(await run('DB.listarMovimentos(15).then(ms => ms.map(m => m.id).join(","))'),
             Array.from({ length: 15 }, (_, i) => 5000 - i).join(','));
 
-        const orphan = { ...backup.movimentos[0], ferramenta_id: 9000 };
+        const orphan = { ...backup.movimentos.find(m => m.natureza !== 'devolucao'), ferramenta_id: 9000 };
         await chooseFile(JSON.stringify({ ...backup, ferramentas: [], movimentos: [orphan] }));
         await waitFor('document.getElementById("modal-confirm").open', 'orphan backup confirmation');
-        await click('#confirm-backup');
-        await click('#confirm-backup-verificado input');
+        await conferirSalvaguarda();
         await click('#confirm-btn');
         await waitFor('!document.getElementById("btn-importar-json").disabled', 'orphan restore completion');
         await recarregarComLogin();
@@ -642,7 +774,7 @@ try {
             };
         })`);
         await navigate(migra, 1);
-        assert.equal(await run('abrirBanco().then(db => db.version)'), 4);
+        assert.equal(await run('abrirBanco().then(db => db.version)'), 5);
         assert.deepEqual(await run('DB.obterFerramenta(11)'), legado);
         assert.deepEqual(await run('DB.listarMovimentos()'), [registro]);
         await click('[data-page=ferramentas]');
@@ -654,7 +786,7 @@ try {
         await recarregarComLogin();
         await waitFor('document.querySelector("#kpi-total")?.textContent === "0"', 'deleted inventory stays empty');
         assert.deepEqual(await run('DB.listarMovimentos()'), [registro]);
-        console.log('PASS IndexedDB v1 to v4 upgrade, delete with immutable history and reload');
+        console.log('PASS IndexedDB v1 to v5 upgrade, delete with immutable history and reload');
 
         const otherTarget = await (await fetch(endpoint + '/json/new?about:blank', { method: 'PUT' })).json();
         const other = await connect(otherTarget);
@@ -663,7 +795,7 @@ try {
         await other.call('Page.navigate', { url: hosted });
         await entrarComoEncarregado(other.evaluate);
         await until(() => other.evaluate('document.querySelector("#kpi-total")?.textContent === "9"').catch(() => false), 'second tab demo');
-        assert.equal(await other.evaluate('DB.listarMovimentos().then(ms => ms.length)'), 10);
+        assert.equal(await other.evaluate('DB.listarMovimentos().then(ms => ms.length)'), 0);
         const initialAlerts = await other.evaluate('Number(document.getElementById("kpi-criticos").textContent)');
         await run(`(async () => {
             const ferramenta = (await DB.listarFerramentas()).find(f => f.codigo === 'INS-001');
