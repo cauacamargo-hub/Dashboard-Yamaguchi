@@ -33,7 +33,7 @@ O piloto é aplicado pelo código local. O acesso ao computador e ao perfil do n
 ## Checklist de entrega no posto
 
 1. **Antes da troca.** Pause os lançamentos. Confirme a pasta ou o endereço da PWA, o navegador e o perfil em uso. Em **Relatórios → Backup JSON**, salve uma cópia datada fora do perfil, de preferência fora do posto. Confirme que o arquivo abre como JSON. Registre os saldos dos itens a conferir, as retiradas em aberto, as etiquetas reutilizáveis em estoque e os últimos movimentos.
-2. **Atualize o pacote inteiro.** Em modo arquivo, substitua a pasta da aplicação mantendo juntos `index.html`, `assets/`, `manifest.json` e `sw.js`. Confira se o mesmo perfil e caminho reabrem a base esperada. Em modo PWA, publique todos os arquivos no mesmo endereço, abra o painel com o servidor acessível, feche as abas e janelas instaladas do painel e reabra no mesmo perfil. Esta entrega usa cache PWA **1.19** e IndexedDB **v6**. Preserve os dados do site.
+2. **Atualize o pacote inteiro.** Em modo arquivo, substitua a pasta da aplicação mantendo juntos `index.html`, `assets/`, `manifest.json` e `sw.js`. Confira se o mesmo perfil e caminho reabrem a base esperada. Em modo PWA, publique todos os arquivos no mesmo endereço, abra o painel com o servidor acessível, feche as abas e janelas instaladas do painel e reabra no mesmo perfil. Esta entrega usa cache PWA **1.21** e IndexedDB **v6**. Preserve os dados do site.
 3. **Confirme a recarga offline.** Depois de o pacote carregar, desative a rede no posto de teste e reabra o painel. Confira login de **Encarregado**, o fluxo de **Devolver pastilha** e **Analytics → Desempenho de pastilhas**. Compare os saldos, as pendências, os movimentos recentes e as etiquetas reutilizáveis com os registros da etapa 1.
 4. **Restaure se precisar recuperar a base.** Entre como **Encarregado** ativo no destino e abra **Relatórios → Importar**. Confira nome, data e contagens do JSON recebido. Se o destino já tiver dados, use **Baixar backup atual** e depois **Conferir arquivo salvo** para selecionar a salvaguarda que acabou de baixar. Confirme a substituição, reabra o painel e refaça a conferência. Se o inventário do destino mudar durante o processo, gere e confira outra salvaguarda. O JSON substitui o estoque e o histórico do destino. Senhas, código de recuperação e prazos são da instalação.
 5. **Confira o físico com o encarregado.** Conte as pastilhas utilizáveis e confronte com **Ferramentas**. Confira as retiradas em **Em Uso** e faça a correspondência de cada etiqueta física reutilizável com a opção em **Movimentos**. Separe quebradas e esgotadas do estoque utilizável. Se houver divergência, pause os lançamentos da ferramenta até conciliar saldos, pendências e etiquetas. Ao fim do turno, salve outra cópia JSON fora do posto.
@@ -66,7 +66,7 @@ DashboardYamaguchi/
 ### 🏠 Visão Geral (Dashboard)
 - KPIs: total de ferramentas, itens com estoque abaixo do mínimo, movimentos do dia, última movimentação
 - Gráfico de barras: Top 6 ferramentas mais movimentadas
-- Em **Alertas de Estoque Baixo**, escolha **Gerar solicitação** quando o saldo estiver no mínimo ou abaixo. Confira Código e Nome e use **Copiar texto** ou **Imprimir** para entregar a solicitação à equipe de compras.
+- Em **Alertas de Estoque Baixo**, escolha **Gerar solicitação** quando o saldo estiver no mínimo ou abaixo. Confira Código e Nome, informe a **Quantidade solicitada** se desejar e use **Copiar texto** ou **Imprimir** para encaminhar ao setor de compras para aprovação.
 - Tabela com as últimas 8 movimentações
 
 ### 🔧 Ferramentas
@@ -176,7 +176,7 @@ Use versões atuais de Chrome, Edge ou Firefox, com IndexedDB, Web Crypto e diá
 ## Autor e Versão
 
 - **Desenvolvimento**: Cauã Victor Camargo · Quadscore
-- **Cache PWA desta entrega** · 1.19
+- **Cache PWA desta entrega** · 1.21
 - **Empresa**: Yamaguchi
 - **Data**: Junho 2026
 

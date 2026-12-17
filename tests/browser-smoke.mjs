@@ -479,13 +479,24 @@ try {
         await run('new Promise(resolve => chrome.settingsPrivate.setDefaultZoom(1, resolve))');
     }
 
-    async function conferirEntregaCompra(botao, codigo, nome) {
+    async function conferirEntregaCompra(botao, codigo, nome, quantidade) {
         const dialogo = 'document.getElementById("modal-solicitacao-compra")';
         await call('Page.bringToFront');
         await click(botao);
         await waitFor(`${dialogo}.open`, 'solicitação aberta');
+        const campo = 'document.getElementById("solicitacao-compra-quantidade")';
+        assert.deepEqual(await run(`({ valor: ${campo}.value, obrigatorio: ${campo}.required })`), { valor: '', obrigatorio: false });
+        if (quantidade !== undefined) {
+            for (const invalida of ['0', '-1', '1.5']) {
+                await set('solicitacao-compra-quantidade', invalida);
+                await click('#solicitacao-compra-copiar');
+                assert.match(await text('#solicitacao-compra-status'), /quantidade inteira maior que zero/);
+                assert.equal(await run(`document.activeElement === ${campo}`), true);
+            }
+            await set('solicitacao-compra-quantidade', String(quantidade));
+        }
         const conteudo = await text('#solicitacao-compra-texto');
-        assert.ok(conteudo.startsWith(`Código: ${codigo}\nNome: ${nome}\n`));
+        assert.ok(conteudo.startsWith(`Código: ${codigo}\nNome: ${nome}\nQuantidade solicitada: ${quantidade ?? '______'} `));
         assert.equal(await run(`(() => {
             const corpo = document.getElementById('solicitacao-compra-texto');
             return corpo.scrollWidth <= corpo.clientWidth;
@@ -510,6 +521,7 @@ try {
         await call('Emulation.setEmulatedMedia', { media: 'print' });
         assert.equal(await run('getComputedStyle(document.querySelector("main")).display'), 'none');
         assert.equal(await run('getComputedStyle(document.querySelector("#modal-solicitacao-compra .modal-footer")).display'), 'none');
+        assert.equal(await text('#solicitacao-compra-texto'), conteudo);
         const { data } = await call('Page.printToPDF', { printBackground: true });
         assert.equal(Buffer.from(data, 'base64').subarray(0, 5).toString(), '%PDF-');
         await call('Emulation.setEmulatedMedia', { media: '' });
@@ -543,7 +555,10 @@ try {
         const antes = await run('DB.lerInventario(true)');
         await call('Emulation.setDeviceMetricsOverride', { width: 320, height: 720, deviceScaleFactor: 1, mobile: false });
         assert.equal(await conferirEntregaCompra(botao('0000'), '0000', nome),
-            `Código: 0000\nNome: ${nome}\nQtd Atual: 0 un\nQtd Mínima: 0 un`);
+            `Código: 0000\nNome: ${nome}\nQuantidade solicitada: ______ un`);
+        assert.equal(await conferirEntregaCompra(botao('0000'), '0000', nome, 12),
+            `Código: 0000\nNome: ${nome}\nQuantidade solicitada: 12 un`);
+        await conferirEntregaCompra(botao('0000'), '0000', nome);
         await call('Emulation.clearDeviceMetricsOverride');
 
         for (const campo of ['codigo', 'nome', 'qtd_atual', 'qtd_minima']) {
@@ -613,11 +628,11 @@ try {
             const anterior = await run('DB.lerInventario()');
             pwaRelease = 'pastilha-current';
             await run('navigator.serviceWorker.getRegistration().then(r => r.update()).then(() => true)');
-            await waitFor('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)', 'PWA 1.19 aguarda fechar abas');
+            await waitFor('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)', 'PWA 1.21 aguarda fechar abas');
             assert.equal(await run('abrirBanco().then(db => db.version)'), 5);
             await call('Page.navigate', { url: host + 'qa-fixture' });
-            await waitFor(`caches.keys().then(ks => ks.includes('yamaguchi:${escopo}:1.19') && !ks.includes('yamaguchi:${escopo}:1.14'))`,
-                'PWA 1.19 ativa e cache antigo removido');
+            await waitFor(`caches.keys().then(ks => ks.includes('yamaguchi:${escopo}:1.21') && !ks.includes('yamaguchi:${escopo}:1.14'))`,
+                'PWA 1.21 ativa e cache antigo removido');
             await call('Network.enable');
             await call('Network.emulateNetworkConditions', {
                 offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0,
@@ -626,9 +641,9 @@ try {
             assert.equal(await run('abrirBanco().then(db => db.version)'), 6);
             assert.deepEqual(await run('DB.lerInventario()'), anterior);
             const critico = anterior.ferramentas.find(f => f.qtd_atual <= f.qtd_minima);
-            await conferirEntregaCompra(`.alerta-estoque button[aria-label="Gerar solicitação para ${critico.codigo}"]`, critico.codigo, critico.nome);
+            await conferirEntregaCompra(`.alerta-estoque button[aria-label="Gerar solicitação para ${critico.codigo}"]`, critico.codigo, critico.nome, 12);
             assert.deepEqual(await run('DB.lerInventario()'), anterior);
-            console.log('PASS pacote real PWA 1.14 → 1.19: espera, ativação, migração v5 → v6 e recarga offline sem alteração da base');
+            console.log('PASS pacote real PWA 1.14 → 1.21: espera, ativação, migração v5 → v6 e recarga offline sem alteração da base');
         }
         if (arquivoOffline) {
             await call('Network.enable');

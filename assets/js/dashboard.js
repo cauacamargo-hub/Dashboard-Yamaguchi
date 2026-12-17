@@ -280,8 +280,30 @@ window.Dashboard = {
 const solicitacaoCompra = document.getElementById('modal-solicitacao-compra');
 const textoSolicitacaoCompra = document.getElementById('solicitacao-compra-texto');
 const statusSolicitacaoCompra = document.getElementById('solicitacao-compra-status');
+const quantidadeSolicitacaoCompra = document.getElementById('solicitacao-compra-quantidade');
+const unidadeSolicitacaoCompra = document.getElementById('solicitacao-compra-unidade');
 let solicitacaoEmLeitura = false;
 let origemSolicitacaoCompra;
+let linhasSolicitacaoCompra;
+
+function atualizarTextoSolicitacaoCompra() {
+    const { value, valueAsNumber, validity } = quantidadeSolicitacaoCompra;
+    const preenchida = value !== '' || validity.badInput;
+    const valida = Number.isSafeInteger(valueAsNumber) && valueAsNumber > 0;
+    const unidade = unidadeSolicitacaoCompra.textContent;
+    const quantidade = valida ? valueAsNumber : '______';
+    const linhas = [...linhasSolicitacaoCompra];
+    linhas.splice(2, 0, `Quantidade solicitada: ${quantidade}${unidade ? ` ${unidade}` : ''}`);
+    textoSolicitacaoCompra.textContent = linhas.join('\n');
+    return !preenchida || valida;
+}
+
+function conferirQuantidadeSolicitada() {
+    if (atualizarTextoSolicitacaoCompra()) return true;
+    statusSolicitacaoCompra.textContent = 'Informe uma quantidade inteira maior que zero ou deixe o campo em branco.';
+    quantidadeSolicitacaoCompra.focus();
+    return false;
+}
 
 async function abrirSolicitacaoCompra(alerta, botao) {
     const sessao = Acesso.sessao();
@@ -319,12 +341,14 @@ async function abrirSolicitacaoCompra(alerta, botao) {
         if (App.carregamento !== carregamento || !botao.isConnected) return;
 
         const unidade = texto(item.unidade);
-        const sufixo = unidade ? ` ${unidade}` : '';
-        const linhas = [`Código: ${codigo}`, `Nome: ${nome}`, `Qtd Atual: ${atual}${sufixo}`, `Qtd Mínima: ${minima}${sufixo}`];
+        const linhas = [`Código: ${codigo}`, `Nome: ${nome}`];
         const fornecedor = texto(item.fornecedor);
         if (fornecedor) linhas.push(`Fornecedor cadastrado: ${fornecedor}`);
 
-        textoSolicitacaoCompra.textContent = linhas.join('\n');
+        linhasSolicitacaoCompra = linhas;
+        quantidadeSolicitacaoCompra.value = '';
+        unidadeSolicitacaoCompra.textContent = unidade;
+        atualizarTextoSolicitacaoCompra();
         statusSolicitacaoCompra.textContent = '';
         origemSolicitacaoCompra = botao;
         solicitacaoCompra.showModal();
@@ -335,8 +359,14 @@ async function abrirSolicitacaoCompra(alerta, botao) {
     }
 }
 
-document.getElementById('solicitacao-compra-copiar').addEventListener('click', async () => {
+quantidadeSolicitacaoCompra.addEventListener('input', () => {
     if (!solicitacaoCompra.open) return;
+    statusSolicitacaoCompra.textContent = '';
+    atualizarTextoSolicitacaoCompra();
+});
+
+document.getElementById('solicitacao-compra-copiar').addEventListener('click', async () => {
+    if (!solicitacaoCompra.open || !conferirQuantidadeSolicitada()) return;
     const origem = origemSolicitacaoCompra;
     const titulo = document.getElementById('solicitacao-compra-titulo');
     try {
@@ -358,13 +388,16 @@ document.getElementById('solicitacao-compra-copiar').addEventListener('click', a
 });
 
 document.getElementById('solicitacao-compra-imprimir').addEventListener('click', () => {
-    if (solicitacaoCompra.open) window.print();
+    if (solicitacaoCompra.open && conferirQuantidadeSolicitada()) window.print();
 });
 
 solicitacaoCompra.addEventListener('close', () => {
     if (solicitacaoCompra.open) return;
     textoSolicitacaoCompra.textContent = '';
     statusSolicitacaoCompra.textContent = '';
+    quantidadeSolicitacaoCompra.value = '';
+    unidadeSolicitacaoCompra.textContent = '';
+    linhasSolicitacaoCompra = null;
     if (Acesso.sessao()?.papel === 'encarregado' && App.paginaAtual === 'dashboard') {
         const destino = origemSolicitacaoCompra?.isConnected ? origemSolicitacaoCompra : document.getElementById('alertas-list');
         destino.focus();

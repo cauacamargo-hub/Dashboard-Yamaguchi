@@ -724,6 +724,11 @@
     </div>
     <div class="modal-body" id="solicitacao-compra-texto" tabindex="0"></div>
     <div class="modal-footer">
+      <div class="form-group" id="solicitacao-compra-edicao">
+        <label class="form-label" for="solicitacao-compra-quantidade">Quantidade solicitada (opcional)</label>
+        <input class="form-control" id="solicitacao-compra-quantidade" type="number" min="1" step="1" aria-describedby="solicitacao-compra-unidade"/>
+        <span id="solicitacao-compra-unidade"></span>
+      </div>
       <p id="solicitacao-compra-status" role="status"></p>
       <button type="button" class="btn btn-ghost" id="solicitacao-compra-copiar">Copiar texto</button>
       <button type="button" class="btn btn-primary" id="solicitacao-compra-imprimir">Imprimir</button>

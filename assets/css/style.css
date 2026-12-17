@@ -1020,6 +1020,9 @@ body[data-painel-bloqueado] > :is(.main, .sidebar, .sidebar-overlay, .btn-hambur
 .alerta-estoque > :first-child { flex: 1 1 120px; min-width: 0; }
 
 #solicitacao-compra-texto { white-space: pre-wrap; overflow-wrap: anywhere; }
+#solicitacao-compra-edicao { flex-basis: 100%; }
+#solicitacao-compra-quantidade { display: inline-block; width: 9rem; max-width: 100%; }
+#solicitacao-compra-unidade { margin-inline-start: 6px; }
 #solicitacao-compra-status { flex-basis: 100%; }
 #solicitacao-compra-status:empty { display: none; }
 
