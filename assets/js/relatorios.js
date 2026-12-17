@@ -51,6 +51,8 @@ window.Relatorios = {
     async carregar() {
         const vigente = iniciarCarregamento('relatorios');
         const versaoVerificacao = _rel.versaoVerificacao;
+        const exportar = document.getElementById('btn-exportar-csv');
+        exportar.disabled = true;
         try {
             const [movimentos, ultimoBackup] = await Promise.all([DB.listarMovimentos(), DB.obterUltimoBackupVerificado()]);
             if (!vigente()) return;
@@ -59,6 +61,7 @@ window.Relatorios = {
             if (versaoVerificacao === _rel.versaoVerificacao) this.renderizarUltimoBackup(ultimoBackup);
             this.filtrar();
             this.registrarEventos();
+            exportar.disabled = false;
         } catch (err) {
             if (vigente()) mostrarErroGranular(err, 'relatorios-carregar');
         }
@@ -255,7 +258,7 @@ window.Relatorios = {
 
     /** Exporta o histórico filtrado como CSV. */
     exportarCSV() {
-        if (Acesso.sessao()?.papel !== 'encarregado') return;
+        if (Acesso.sessao()?.papel !== 'encarregado' || document.getElementById('btn-exportar-csv').disabled) return;
         if (_rel.filtrados.length === 0) {
             mostrarToast('Nenhum dado para exportar.', 'warning');
             return;

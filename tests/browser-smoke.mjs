@@ -169,6 +169,19 @@ try {
         const codigo = await navigate(url, 0);
         assert.match(codigo, /^[0-9a-f]{32}$/);
         assert.deepEqual(await run('DB.lerInventario()'), { ferramentas: [], movimentos: [] });
+        await run('navegarPara("dashboard")');
+        assert.equal(await run('document.getElementById("btn-demonstracao").hidden'), false);
+        await run('navegarPara("ferramentas")');
+        await click('#btn-solicitar-item');
+        await set('pedido-item', 'Primeira solicitação do piloto');
+        await set('pedido-prioridade', 'urgente', 'change');
+        await click('#pedido-salvar');
+        await waitFor('!document.getElementById("modal-item-faltante").open', 'pedido gravado no catálogo vazio');
+        assert.equal(await run('DB.listarSolicitacoesCompra().then(s => s.length)'), 1);
+        await run('navegarPara("dashboard")');
+        assert.deepEqual(await run('DB.lerInventario()'), { ferramentas: [], movimentos: [] });
+        assert.equal(await run('document.getElementById("btn-demonstracao").hidden'), true,
+            'uma base operacional com solicitação já não pode oferecer dados de demonstração');
         const alvo = await (await fetch(endpoint + '/json/new?about:blank', { method: 'PUT' })).json();
         const operador = await connect(alvo);
         clients.push(operador);
@@ -610,7 +623,7 @@ try {
         };
         await testarPastilhas({ client, conectar, url });
     } else if (process.argv.some(arg => ['--pastilha-ui-only', '--pastilha-offline-only', '--pastilha-pwa-offline-only'].includes(arg))) {
-        const { testarInterfacePastilhas } = await import('./pastilha-interface.mjs');
+        const { testarInterfacePastilhas, testarDevolucaoEmLote } = await import('./pastilha-interface.mjs');
         const arquivoOffline = process.argv.includes('--pastilha-offline-only');
         const pwa = process.argv.includes('--pastilha-pwa-offline-only');
         const offline = arquivoOffline || pwa;
@@ -628,11 +641,11 @@ try {
             const anterior = await run('DB.lerInventario()');
             pwaRelease = 'pastilha-current';
             await run('navigator.serviceWorker.getRegistration().then(r => r.update()).then(() => true)');
-            await waitFor('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)', 'PWA 1.27 aguarda fechar abas');
+            await waitFor('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)', 'PWA 1.29 aguarda fechar abas');
             assert.equal(await run('abrirBanco().then(db => db.version)'), 5);
             await call('Page.navigate', { url: host + 'qa-fixture' });
-            await waitFor(`caches.keys().then(ks => ks.includes('yamaguchi:${escopo}:1.27') && !ks.includes('yamaguchi:${escopo}:1.14'))`,
-                'PWA 1.27 ativa e cache antigo removido');
+            await waitFor(`caches.keys().then(ks => ks.includes('yamaguchi:${escopo}:1.29') && !ks.includes('yamaguchi:${escopo}:1.14'))`,
+                'PWA 1.29 ativa e cache antigo removido');
             await call('Network.enable');
             await call('Network.emulateNetworkConditions', {
                 offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0,
@@ -643,7 +656,7 @@ try {
             const critico = anterior.ferramentas.find(f => f.qtd_atual <= f.qtd_minima);
             await conferirEntregaCompra(`.alerta-estoque button[aria-label="Gerar solicitação para ${critico.codigo}"]`, critico.codigo, critico.nome, 12);
             assert.deepEqual(await run('DB.lerInventario()'), anterior);
-            console.log('PASS pacote real PWA 1.14 → 1.27: espera, ativação, migração v5 → v6 e recarga offline sem alteração da base');
+            console.log('PASS pacote real PWA 1.14 → 1.29: espera, ativação, migração v5 → v6 e recarga offline sem alteração da base');
         }
         if (arquivoOffline) {
             await call('Network.enable');
@@ -661,6 +674,7 @@ try {
                 return readFile(join(downloads, nome), 'utf8');
             };
             await testarInterfacePastilhas({ run, call, click, set, text, waitFor, escape, baixarCSV });
+            await testarDevolucaoEmLote({ run, click, set, text, waitFor });
             if (offline) {
                 assert.equal(await run('navigator.onLine'), false);
                 const antes = await run('DB.lerInventario()');
@@ -677,7 +691,18 @@ try {
     } else if (process.argv.includes('--pastilha-bi-only')) {
         const { testarAnalyticsPastilhas } = await import('./pastilha-analytics-browser.mjs');
         await navigate(`http://127.0.0.1:${server.address().port}/`, 9);
-        await testarAnalyticsPastilhas({ run, call, set, text });
+        await call('Network.enable');
+        await call('Network.emulateNetworkConditions', {
+            offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0,
+        });
+        const baixarCsvBI = async seletor => {
+            const anteriores = await readdir(downloads);
+            await click(seletor);
+            const nome = await until(async () => (await readdir(downloads)).find(n =>
+                n.startsWith('yamaguchi_bi_') && n.endsWith('.csv') && !anteriores.includes(n)), 'CSV do Analytics');
+            return readFile(join(downloads, nome), 'utf8');
+        };
+        await testarAnalyticsPastilhas({ run, call, set, text, waitFor, baixarCsvBI });
     } else if (process.argv.includes('--industrial-only')) {
         const url = `http://127.0.0.1:${server.address().port}/`;
         await navigate(url, 0);
@@ -913,6 +938,20 @@ try {
 
         await click('[data-page=relatorios]');
         await waitFor('document.querySelector("#rel-tbody td.font-mono")', 'history');
+        await run(`(() => {
+            const listar = DB.listarMovimentos;
+            const espera = new Promise(resolve => { window.liberarHistorico = resolve; });
+            DB.listarMovimentos = async (...args) => {
+                await espera;
+                DB.listarMovimentos = listar;
+                return listar(...args);
+            };
+            void Relatorios.carregar();
+        })()`);
+        assert.equal(await run('document.getElementById("btn-exportar-csv").disabled'), true,
+            'o histórico anterior não pode ser exportado durante a recarga');
+        await run('window.liberarHistorico()');
+        await waitFor('!document.getElementById("btn-exportar-csv").disabled', 'exportação do histórico pronta');
         await set('rel-data-ini', '2000-01-01', 'change');
         await set('rel-data-fim', '2000-01-01', 'change');
         assert.match(await text('#rel-count'), /^1 registro/);
@@ -1067,6 +1106,7 @@ try {
         await recarregarComLogin();
         await waitFor('document.querySelector("#kpi-total")?.textContent === "0"', 'empty restore survives offline reload');
         assert.equal(await run('DB.listarMovimentos().then(ms => ms.length)'), 0);
+        assert.equal(await run('document.getElementById("btn-demonstracao").hidden'), true);
         console.log('PASS two-tab seed and refresh, localhost offline reload, missing Chart fallback, mobile layout and empty restore');
 
         await call('Network.emulateNetworkConditions', {

@@ -33,7 +33,7 @@ O piloto é aplicado pelo código local. O acesso ao computador e ao perfil do n
 ## Checklist de entrega no posto
 
 1. **Antes da troca.** Pause os lançamentos. Confirme a pasta ou o endereço da PWA, o navegador e o perfil em uso. Em **Relatórios → Backup JSON**, salve uma cópia fora do perfil, de preferência fora do posto. Use **Verificar backup JSON** para conferir o arquivo salvo. Registre os saldos dos itens a conferir, as retiradas em aberto, as etiquetas reutilizáveis em estoque e os últimos movimentos.
-2. **Atualize o pacote inteiro.** Em modo arquivo, substitua a pasta da aplicação mantendo juntos `index.html`, `assets/`, `manifest.json` e `sw.js`. Confira se o mesmo perfil e caminho reabrem a base esperada. Em modo PWA, publique todos os arquivos no mesmo endereço, abra o painel com o servidor acessível, feche as abas e janelas instaladas do painel e reabra no mesmo perfil. Esta entrega usa cache PWA **1.27** e IndexedDB **v6**. Preserve os dados do site.
+2. **Atualize o pacote inteiro.** Em modo arquivo, substitua a pasta da aplicação mantendo juntos `index.html`, `assets/`, `manifest.json` e `sw.js`. Confira se o mesmo perfil e caminho reabrem a base esperada. Em modo PWA, publique todos os arquivos no mesmo endereço, abra o painel com o servidor acessível, feche as abas e janelas instaladas do painel e reabra no mesmo perfil. Esta entrega usa cache PWA **1.29** e IndexedDB **v6**. Preserve os dados do site.
 3. **Confirme a recarga offline.** Depois de o pacote carregar, desative a rede no posto de teste e reabra o painel. Confira login de **Encarregado**, o fluxo de **Devolver pastilha** e **Analytics → Desempenho de pastilhas**. Compare os saldos, as pendências, os movimentos recentes e as etiquetas reutilizáveis com os registros da etapa 1.
 4. **Restaure se precisar recuperar a base.** Entre como **Encarregado** ativo no destino e abra **Relatórios → Selecionar backup JSON**. Confira nome, data e contagens do JSON recebido. Se o destino já tiver dados, use **Baixar backup atual** e depois **Selecionar cópia de segurança** para selecionar a salvaguarda que acabou de baixar. Confirme a substituição, reabra o painel e refaça a conferência. Se o inventário do destino mudar durante o processo, gere e confira outra salvaguarda. O JSON substitui o estoque, o histórico e as solicitações de compra do destino. Senhas, código de recuperação e prazos são da instalação.
 5. **Confira o físico com o encarregado.** Conte as pastilhas utilizáveis e confronte com **Ferramentas**. Confira as retiradas em **Em Uso** e faça a correspondência de cada etiqueta física reutilizável com a opção em **Movimentos**. Separe quebradas e esgotadas do estoque utilizável. Se houver divergência, pause os lançamentos da ferramenta até conciliar saldos, pendências e etiquetas. Ao fim do turno, salve outra cópia JSON fora do posto.
@@ -114,7 +114,7 @@ DashboardYamaguchi/
    | Desgaste normal, fim de vida | Sem crédito | Separe para descarte quando acabarem as arestas utilizáveis. |
    | Quebrada ou lascada | Sem crédito | Selecione **Lascou** ou **Quebrou**, ou descreva o motivo na observação. Separe a pastilha para descarte. |
 
-4. Para medir a usinagem, registre uma pastilha por vez e informe as peças feitas desde o último apontamento e o estado de cada aresta. Preencha o operador que usinou quando conhecido. Registre zero só quando ele foi apurado. Deixe o campo em branco quando a contagem for desconhecida.
+4. A quantidade continua editável ao trocar a condição ou o apontamento e aceita até o total em aberto. Em um lote, as reutilizáveis em unidades recebem etiquetas individuais. O apontamento de peças e arestas vale para a primeira unidade, e as demais ficam sem apontamento. Registre zero só quando ele foi apurado. Deixe a contagem desconhecida em branco.
 5. Confira **Volta ao estoque** e **Restam em aberto** antes de gravar. Se a pendência mudar com o formulário aberto, revise a quantidade atualizada. O painel conserva os campos preenchidos e reconhece uma gravação anterior ao repetir a tentativa no mesmo formulário. Se já tiver fechado o formulário, consulte **Relatórios** antes de iniciar outra devolução.
 
 ### Analytics
@@ -180,7 +180,7 @@ Use versões atuais de Chrome, Edge ou Firefox, com IndexedDB, Web Crypto e diá
 ## Autor e Versão
 
 - **Desenvolvimento**: Cauã Victor Camargo · Quadscore
-- **Cache PWA desta entrega** · 1.27
+- **Cache PWA desta entrega** · 1.29
 - **Empresa**: Yamaguchi
 - **Data**: Junho 2026
 

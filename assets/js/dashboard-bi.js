@@ -11,6 +11,8 @@ window.DashboardBI = {
 
     async carregar() {
         const vigente = iniciarCarregamento('bi');
+        const exportar = document.getElementById('bi-exportar-csv');
+        exportar.disabled = true;
         try {
             const { ferramentas, movimentos } = await DB.lerInventario();
             if (!vigente()) return;
@@ -29,6 +31,7 @@ window.DashboardBI = {
             this.renderizarPastilhas(metricas.eventos_pastilhas);
 
             this.registrarEventos();
+            exportar.disabled = false;
         } catch (err) {
             if (vigente()) mostrarErroGranular(err, 'dashboard-bi-carregar');
         }
@@ -444,6 +447,7 @@ window.DashboardBI = {
 
     // ============ EXPORTS ============
     exportarCSV() {
+        if (document.getElementById('bi-exportar-csv').disabled) return;
         if (!this.estado.metricas) {
             mostrarToast('Carregue o dashboard primeiro.', 'warning');
             return;

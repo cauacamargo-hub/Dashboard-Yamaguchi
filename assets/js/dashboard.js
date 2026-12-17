@@ -21,10 +21,10 @@ window.Dashboard = {
     async carregar() {
         const vigente = iniciarCarregamento('dashboard');
         try {
-            const { ferramentas, movimentos } = await DB.lerInventario();
+            const [{ ferramentas, movimentos }, baseNova] = await Promise.all([DB.lerInventario(), DB.consultarBaseNova()]);
             if (!vigente()) return;
             atualizarBadgeSidebar(ferramentas);
-            TelaAcesso.exibirDemonstracao(!ferramentas.length && !movimentos.length);
+            TelaAcesso.exibirDemonstracao(baseNova && !ferramentas.length && !movimentos.length);
 
             this.renderizarKPIs(ferramentas, movimentos);
             this.renderizarAlertas(ferramentas);

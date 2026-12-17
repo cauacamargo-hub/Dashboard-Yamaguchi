@@ -238,26 +238,42 @@ async function testarTurnoIntegrado() {
     const emissor = await iniciarPerfil(navegadorOrigem, origem);
     await abrirPainel(emissor, 9);
     const fonte = acoesDoPainel(emissor.cliente);
+    const tema = await fonte.run('document.documentElement.dataset.theme');
+    await fonte.click('#btn-theme-toggle');
+    const temaAlternado = tema === 'dark' ? 'light' : 'dark';
+    assert.equal(await fonte.run('document.documentElement.dataset.theme'), temaAlternado);
+    await fonte.run('navegarPara("ferramentas")');
+    await fonte.set('filtro-categoria', 'torno_cnc', 'change');
+    const codigosCnc = (await inventario(emissor.cliente)).ferramentas.filter(f => f.categoria === 'torno_cnc').map(f => f.codigo);
+    assert.deepEqual(await fonte.run('[...document.querySelectorAll("#ferramentas-tbody td.font-mono")].map(td => td.textContent)'), codigosCnc);
+    await fonte.set('filtro-categoria', '', 'change');
     await testarInterfacePastilhas(fonte);
     await testarSolicitacoesFaltantes(fonte);
+    assert.equal(await fonte.run('document.documentElement.dataset.theme'), temaAlternado);
 
     const pastilha = (await inventario(emissor.cliente)).ferramentas.find(f => f.codigo === 'INS-UI');
     assert.equal(pastilha.qtd_atual, 3);
     await fonte.click('[data-page="movimentos"]');
     await fonte.waitFor(`document.querySelector('#mov-ferramenta option[value="${pastilha.id}"]')`, 'pastilha disponível');
+    await fonte.set('mov-busca', 'INS-UI');
     await fonte.set('mov-ferramenta', pastilha.id, 'change');
     await fonte.set('mov-quantidade', 2);
+    await fonte.click('#btn-limpar-mov');
+    assert.deepEqual(await fonte.run(`['mov-busca', 'mov-ferramenta', 'mov-quantidade'].map(id => document.getElementById(id).value)`), ['', '', '']);
+    await fonte.set('mov-ferramenta', pastilha.id, 'change');
+    await fonte.set('mov-quantidade', 3);
     await fonte.set('mov-responsavel', 'Operador E2E');
     await fonte.set('mov-maquina', 'CNC da passagem de turno');
     await fonte.set('mov-pastilha-origem', 'nova', 'change');
     await fonte.click('#btn-registrar-mov');
-    await fonte.waitFor(`DB.obterFerramenta(${pastilha.id}).then(f => f.qtd_atual === 1)`, 'duas unidades retiradas');
+    await fonte.waitFor(`DB.obterFerramenta(${pastilha.id}).then(f => f.qtd_atual === 0)`, 'três unidades retiradas');
     const retirada = await fonte.run('DB.listarMovimentos(1).then(ms => ms[0])');
     await fonte.click('[data-page="emuso"]');
     const botaoDevolver = `[data-saida-id="${retirada.id}"]`;
     await fonte.waitFor(`document.querySelector('${botaoDevolver}')`, 'retirada em aberto');
     await fonte.click(botaoDevolver);
     await fonte.set('pastilha-condicao', 'reutilizavel', 'change');
+    await fonte.set('pastilha-quantidade', 2);
     await fonte.set('pastilha-responsavel', 'Operador E2E');
     await fonte.set('pastilha-observacao', 'Aresta disponível para o próximo turno');
     const antesDaDemanda = await inventario(emissor.cliente);
@@ -274,7 +290,7 @@ async function testarTurnoIntegrado() {
     const esperado = await estadoTurno(emissor.cliente);
     assert.equal(esperado.ferramentas.find(f => f.id === pastilha.id).qtd_atual, 2);
     assert.deepEqual(esperado.pendencias.map(m => [m.id, m.quantidade]), [[retirada.id, 1]]);
-    assert.equal(esperado.etiquetas.length, 1);
+    assert.equal(esperado.etiquetas.length, 2);
     const [[idDevolucao, { etiqueta }]] = esperado.etiquetas;
     const pedidoVinculado = esperado.solicitacoes.find(s => s.item === 'QA-FALTA-01');
     assert.equal(esperado.solicitacoes.length, 3);
@@ -290,7 +306,15 @@ async function testarTurnoIntegrado() {
     assert.deepEqual(conteudo, { ferramentas: esperado.ferramentas, movimentos: esperado.movimentos, solicitacoes: esperado.solicitacoes });
     await selecionarBackup(emissor.cliente, caminho, '#input-verificar-json');
     await fonte.waitFor(`document.getElementById('rel-backup-verificado').textContent.includes(${JSON.stringify(basename(caminho))})`,
-        'backup exportado e verificado antes da passagem de turno');
+        'backup exportado e verificado antes da passagem de turno').catch(async erro => {
+        const estado = await fonte.run(`(async () => ({
+            pagina: App.paginaAtual,
+            aviso: document.getElementById('rel-backup-verificado').textContent,
+            erro: document.querySelector('#avisos-painel [data-toast-erro]').textContent,
+            ultimo: await DB.obterUltimoBackupVerificado(),
+        }))()`);
+        throw new Error(`Falha ao verificar o backup baixado: ${JSON.stringify(estado)}`, { cause: erro });
+    });
     assert.ok((await fonte.run('DB.obterUltimoBackupVerificado()')).verificado_em);
     assert.deepEqual(emissor.cliente.exceptions, []);
     await fecharPerfil(emissor);
@@ -335,7 +359,7 @@ async function testarTurnoIntegrado() {
     const depois = await estadoTurno(reaberto.cliente);
     assert.equal(depois.movimentos.length, esperado.movimentos.length + 1);
     assert.equal(depois.movimentos[0].controle_pastilha.devolucao_anterior_id, idDevolucao);
-    assert.equal(depois.etiquetas.length, 0);
+    assert.deepEqual(depois.etiquetas, esperado.etiquetas.slice(1));
     assert.deepEqual(reaberto.cliente.exceptions, []);
     console.log(`PASS turno integrado offline: ${esperado.ferramentas.length} ferramentas, ${esperado.movimentos.length} movimentos, ` +
         `${esperado.solicitacoes.length} solicitações, ${esperado.pendencias.length} retirada em aberto e ${esperado.etiquetas.length} etiqueta restauradas. ` +

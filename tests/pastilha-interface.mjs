@@ -82,6 +82,50 @@ export async function testarInterfacePastilhas({ run, call, click, set, text, wa
     assert.equal(await run('document.activeElement.id'), 'pastilha-condicao');
     assert.equal(await run('formPastilha.scrollWidth <= formPastilha.clientWidth'), true);
     assert.equal(await run('document.getElementById("pastilha-motivos").hidden'), true);
+
+    const tecla = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
+        const evento = { key, code, windowsVirtualKeyCode, modifiers };
+        await call('Input.dispatchKeyEvent', { ...evento, type: 'keyDown' });
+        await call('Input.dispatchKeyEvent', { ...evento, type: 'keyUp' });
+    };
+    const digitarQuantidade = async (valor) => {
+        await run('document.getElementById("pastilha-quantidade").focus()');
+        await tecla('a', 'KeyA', 65, 2);
+        await call('Input.insertText', { text: String(valor) });
+        assert.equal(await run('document.getElementById("pastilha-quantidade").valueAsNumber'), valor);
+    };
+    const escolherCondicao = async (indice, valor) => {
+        await run('document.getElementById("pastilha-condicao").focus()');
+        await tecla('Home', 'Home', 36);
+        for (let i = 0; i < indice; i++) await tecla('ArrowDown', 'ArrowDown', 40);
+        assert.equal(await run('document.getElementById("pastilha-condicao").value'), valor);
+        assert.equal(await run('document.getElementById("pastilha-quantidade").readOnly'), false, `quantidade editável após ${valor}`);
+    };
+    await digitarQuantidade(2);
+    for (let i = 0; i < 2; i++) {
+        await escolherCondicao(1, 'reutilizavel');
+        assert.equal(await run('document.getElementById("pastilha-quantidade").valueAsNumber'), 2);
+        assert.equal(await run('document.getElementById("pastilha-quantidade").validity.rangeOverflow'), false);
+        assert.match(await text('#pastilha-previa'), /Volta ao estoque: 2 · Restam em aberto: 0/);
+        await digitarQuantidade(3);
+        assert.equal(await run('document.getElementById("pastilha-quantidade").validity.rangeOverflow'), true);
+        await set('pastilha-responsavel', 'Ana QA');
+        await click('#pastilha-salvar');
+        assert.equal(await run('modalPastilha.open'), true);
+        assert.equal(await saldo(), 2);
+        await digitarQuantidade(1);
+        assert.match(await text('#pastilha-previa'), /Volta ao estoque: 1 · Restam em aberto: 1/);
+        await escolherCondicao(3, 'quebrada');
+        await set('pastilha-medir', 'medir');
+        await digitarQuantidade(2);
+        assert.equal(await run('document.getElementById("pastilha-quantidade").validity.rangeOverflow'), false);
+        await set('pastilha-medir', '');
+        assert.match(await text('#pastilha-previa'), /Volta ao estoque: 0 · Restam em aberto: 0/);
+        await escolherCondicao(2, 'desgaste');
+        await digitarQuantidade(1);
+        await digitarQuantidade(2);
+    }
+    console.log('PASS quantidade editável por teclado ao alternar condições e apontamento, com limites e prévia válidos');
     await escape();
     await waitFor(`!modalPastilha.open && document.activeElement.dataset.saidaId === "${saida.id}"`, 'Escape e foco na retirada');
     await click(botao);
@@ -120,6 +164,10 @@ export async function testarInterfacePastilhas({ run, call, click, set, text, wa
     })()`);
     await click('#pastilha-adicionar-aresta');
     await run(`document.querySelector('#pastilha-arestas fieldset:last-child input').value = '20'`);
+    await click('#pastilha-adicionar-aresta');
+    await click('#pastilha-arestas fieldset:last-child button');
+    assert.equal(await run('document.activeElement.id'), 'pastilha-adicionar-aresta');
+    assert.equal(await run('document.querySelectorAll("#pastilha-arestas fieldset").length'), 2);
     assert.equal(await run('document.getElementById("pastilha-observacao").required'), false);
     await click('#pastilha-salvar');
     await waitFor('!modalPastilha.open && !salvandoPastilha', 'pastilha reutilizável etiquetada');
@@ -304,4 +352,66 @@ export async function testarInterfacePastilhas({ run, call, click, set, text, wa
     console.log('PASS revisão no formulário, redução e encerramento concorrentes da pendência, repetição sem duplicação');
     console.log('PASS filtros do histórico, máquina vinculada e CSV com condição, quantidade, crédito e motivo por coluna');
     console.log('PASS cadeia completa da interface ao Analytics: 20 peças/ponta, 60 peças/pastilha, 50% quebra e 50% desgaste');
+}
+
+export async function testarDevolucaoEmLote({ run, click, set, text, waitFor }) {
+    const dados = await run(`(async () => {
+        const id = await DB.adicionarFerramenta({ ...DEMO_FERRAMENTAS[0], codigo: 'INS-LOTE', qtd_atual: 8, arestas_por_pastilha: 3 });
+        const saida = await DB.adicionarMovimento({ ferramenta_id: id, tipo: 'saida', quantidade: 8,
+            responsavel: 'QA lote', referencia: 'QA-LOTE-2', controle_pastilha: { unidade: 'un', origem: 'nova' } });
+        return { id, saida };
+    })()`);
+    const { id, saida } = dados;
+    const antes = await run('DB.lerInventario(true)');
+    const tentativa = (quantidade, referencia) => run(`DB.adicionarMovimento({ ferramenta_id: ${id}, tipo: 'entrada',
+        saida_id: ${saida}, quantidade: ${quantidade}, responsavel: 'QA lote', referencia: '${referencia}',
+        controle_pastilha: { unidade: 'un', condicao: 'reutilizavel' } })`);
+    await assert.rejects(tentativa(9, 'QA-EXCESSO'), /excede o saldo pendente/);
+    await assert.rejects(tentativa(2, 'QA-LOTE'), /ConstraintError|unique|exist/i);
+    assert.deepEqual(await run('DB.lerInventario(true)'), antes);
+
+    await run('navegarPara("emuso")');
+    const botao = `[data-saida-id="${saida}"]`;
+    await click(botao);
+    await set('pastilha-quantidade', 3);
+    await set('pastilha-condicao', 'reutilizavel');
+    await set('pastilha-responsavel', 'QA lote');
+    await set('pastilha-medir', 'medir');
+    await run('document.querySelector("#pastilha-arestas input").value = "7"');
+    assert.match(await text('#pastilha-previa'), /Volta ao estoque: 3 · Restam em aberto: 5/);
+    await run(`(() => {
+        const adicionar = DB.adicionarMovimento;
+        DB.adicionarMovimento = async (...args) => {
+            DB.adicionarMovimento = adicionar;
+            await adicionar(...args);
+            throw new Error('Confirmação do lote interrompida');
+        };
+    })()`);
+    await click('#pastilha-salvar');
+    await waitFor('!modalPastilha.open && !salvandoPastilha', 'lote reutilizável gravado');
+    const parciais = await run(`DB.listarMovimentos().then(ms => ms.filter(m => m.saida_id === ${saida}).reverse())`);
+    assert.deepEqual(parciais.map(m => m.quantidade), [1, 1, 1]);
+    assert.deepEqual(parciais.map(m => m.controle_pastilha.arestas), [[{ fim: 'continua', pecas_usinadas: 7 }], undefined, undefined]);
+    const etiquetas = await run(`DB.listarMovimentos().then(ms => [...reconstituirPastilhas(ms).reutilizaveis.values()]
+        .filter(p => p.ferramenta_id === ${id}).map(p => p.etiqueta))`);
+    assert.deepEqual(etiquetas, parciais.map(m => m.referencia));
+    assert.match(await text('#toast-container'), new RegExp(`Etiquetas ${etiquetas[0]} a ${etiquetas[2]}`));
+
+    await waitFor(`document.querySelector('${botao}')?.getAttribute('aria-label').includes('5 em aberto')`, 'pendência após lote reutilizável');
+    await click(botao);
+    await set('pastilha-condicao', 'quebrada');
+    await set('pastilha-quantidade', 5);
+    await click('#pastilha-motivos input[value="Quebrou"]');
+    await set('pastilha-medir', 'medir');
+    assert.match(await text('#pastilha-previa'), /Volta ao estoque: 0 · Restam em aberto: 0/);
+    await click('#pastilha-salvar');
+    await waitFor('!modalPastilha.open && !salvandoPastilha', 'lote de avaria gravado');
+    const final = await run(`DB.lerInventario().then(({ ferramentas, movimentos }) => ({
+        saldo: ferramentas.find(f => f.id === ${id}).qtd_atual,
+        pendente: calcularSaidasAbertas(movimentos).some(m => m.id === ${saida}),
+        baixadas: movimentos.filter(m => m.saida_id === ${saida} && m.controle_pastilha.condicao === 'quebrada').reduce((n, m) => n + m.quantidade, 0),
+    }))`);
+    assert.deepEqual(final, { saldo: 3, pendente: false, baixadas: 5 });
+    assert.equal(await run('DB.exportarDados().then(dados => Boolean(DB.validarBackup(dados)))'), true);
+    console.log('PASS devolução em lote: parcial e total, etiquetas únicas, apontamento sem duplicação, excesso recusado e rollback integral');
 }

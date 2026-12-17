@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
-export async function testarAnalyticsPastilhas({ run, call, set, text }) {
+export async function testarAnalyticsPastilhas({ run, call, set, text, waitFor, baixarCsvBI }) {
+    assert.equal(await run('navigator.onLine'), false);
     await run('navegarPara("bi")');
     assert.match(await text('#bi-pastilhas-status'), /Sem dados suficientes/);
     assert.equal(await run('Chart.getChart(document.querySelector("#bi-pastilhas-ponta canvas")) === undefined'), true);
@@ -53,6 +54,26 @@ export async function testarAnalyticsPastilhas({ run, call, set, text }) {
     assert.equal(await run('document.getElementById("bi-pastilhas-taxas").hidden'), true);
     await set('bi-pastilhas-inicio', '', 'change');
     await set('bi-pastilhas-fim', '', 'change');
+
+    const btnCsv = '[onclick="DashboardBI.exportarCSV()"]';
+    await run(`(() => {
+        const ler = DB.lerInventario;
+        const espera = new Promise(resolve => { window.liberarLeituraBI = resolve; });
+        DB.lerInventario = async (...args) => {
+            await espera;
+            DB.lerInventario = ler;
+            return ler(...args);
+        };
+        void DashboardBI.carregar();
+    })()`);
+    assert.equal(await run(`document.querySelector(${JSON.stringify(btnCsv)}).disabled`), true,
+        'o CSV não pode usar o resultado anterior enquanto o Analytics recarrega');
+    await run('window.liberarLeituraBI()');
+    await waitFor(`!document.querySelector(${JSON.stringify(btnCsv)}).disabled`, 'exportação do Analytics pronta');
+    const csv = await baixarCsvBI(btnCsv);
+    assert.equal(csv.charCodeAt(0), 0xFEFF);
+    assert.match(csv, /"Top Ferramentas"[\s\S]*"INS-BI"[\s\S]*"Fornecedores"/);
+    console.log('PASS CSV offline do Analytics com ranking e fornecedores, bloqueado durante recarga');
 
     await call('Emulation.setDeviceMetricsOverride', { width: 320, height: 740, deviceScaleFactor: 1, mobile: true });
     await run(`(async () => {

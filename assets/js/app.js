@@ -753,6 +753,7 @@ async function inicializar() {
             if (sessao !== Acesso.sessao()) return;
             mostrarToast(carregou ? 'Dados de demonstração carregados.' : 'Use uma base nova para carregar a demonstração.', carregou ? 'success' : 'warning');
             if (carregou) await inventarioAlterado();
+            else if (App.paginaAtual === 'dashboard') await Dashboard.carregar();
         } catch (err) {
             if (sessao === Acesso.sessao()) mostrarToast(err.message, 'error');
         } finally {

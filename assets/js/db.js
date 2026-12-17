@@ -501,15 +501,50 @@ function creditoEntradaMovimento({ controle_pastilha, quantidade }) {
     return condicao === undefined || condicao === 'reutilizavel' ? quantidade : 0;
 }
 
-function registrarMovimentoNosStores(ferramentas, movimentos, ferramenta, movimento) {
+function atualizarSaldoMovimento(ferramentas, ferramenta, movimento) {
     const saldo = ferramenta.qtd_atual;
     const novoSaldo = saldo + (movimento.tipo === 'entrada' ? creditoEntradaMovimento(movimento) : -movimento.quantidade);
     if (novoSaldo < 0) throw new Error(`Estoque insuficiente! Disponível: ${saldo} ${ferramenta.unidade}`);
     validarSaldos({ ...ferramenta, qtd_atual: novoSaldo });
     ferramentas.put({ ...ferramenta, qtd_atual: novoSaldo });
+}
+
+function registrarMovimentoNosStores(ferramentas, movimentos, ferramenta, movimento) {
+    atualizarSaldoMovimento(ferramentas, ferramenta, movimento);
     return movimentos.add({
         ...movimento, ferramenta_nome: ferramenta.nome, ferramenta_codigo: ferramenta.codigo,
     });
+}
+
+function referenciaParcelaDevolucao(referencia, parcela) {
+    return parcela === 1 ? referencia : `${referencia}-${parcela}`;
+}
+
+function gravarLoteDevolucao(ferramentas, movimentos, cadastro, movimento, estado, retirada, resultado, executar) {
+    const { arestas, ...controle } = movimento.controle_pastilha;
+    const etiquetada = controle.condicao === 'reutilizavel';
+    const parcelas = etiquetada ? movimento.quantidade : 2;
+    if (!movimento.referencia || referenciaParcelaDevolucao(movimento.referencia, parcelas).length > 80) {
+        throw new Error('Informe uma referência válida para a devolução em lote.');
+    }
+    atualizarSaldoMovimento(ferramentas, cadastro, movimento);
+    const gravarParcela = parcela => {
+        const dados = {
+            ...movimento,
+            ferramenta_nome: cadastro.nome,
+            ferramenta_codigo: cadastro.codigo,
+            referencia: referenciaParcelaDevolucao(movimento.referencia, parcela),
+            quantidade: etiquetada || parcela === 1 ? 1 : movimento.quantidade - 1,
+            controle_pastilha: parcela === 1 && arestas !== undefined ? { ...controle, arestas } : controle,
+        };
+        const pedido = movimentos.add(dados);
+        if (parcela === 1) resultado(() => pedido.result);
+        pedido.onsuccess = () => executar(() => {
+            aplicarControlePastilha(estado, { ...dados, id: pedido.result }, retirada);
+            if (parcela < parcelas) gravarParcela(parcela + 1);
+        });
+    };
+    gravarParcela(1);
 }
 
 /** Registra o movimento e atualiza o estoque na mesma transação. */
@@ -586,6 +621,11 @@ function adicionarMovimento(dados, { ferramentaOriginal, ultimoMovimentoId, revi
                 const aberta = calcularSaidasAbertas(ordenarMovimentos(registros)).find(saida => saida.id === saida_id);
                 if (!aberta || movimento.quantidade > aberta.quantidade) {
                     throw new Error('A quantidade excede o saldo pendente da retirada selecionada.');
+                }
+                const controle = movimento.controle_pastilha;
+                if (movimento.quantidade > 1 && controle?.unidade === 'un'
+                    && (controle.condicao === 'reutilizavel' || controle.arestas !== undefined)) {
+                    return gravarLoteDevolucao(ferramentas, movimentos, cadastro, movimento, estado, aberta, resultado, executar);
                 }
                 if (!possuiControle) aplicarControlePastilha(estado, movimento, aberta);
                 gravar(cadastro, estado, aberta);
@@ -938,6 +978,19 @@ async function importarDados(dados, { revisao, copiaConfirmada = false } = {}) {
     }, revisao);
 }
 
+function consultarEstadoDemonstracao(configuracoes) {
+    const restaurado = configuracoes.get('backupRestaurado');
+    const revisao = configuracoes.get(CHAVE_REVISAO);
+    const inicializado = configuracoes.get('inventarioInicializado');
+    return { inicializado, baseNova: () => !inicializado.result && !restaurado.result && !revisao.result };
+}
+
+function consultarBaseNova() {
+    return executarTransacao('configuracoes', 'readonly', (tx, resultado) => {
+        resultado(consultarEstadoDemonstracao(tx.objectStore('configuracoes')).baseNova);
+    });
+}
+
 /** Semeia somente um inventário novo, em uma transação compartilhada entre abas. */
 function inicializarInventario(demoFerramentas) {
     return gravarInventario(['ferramentas', 'movimentos'], (tx, resultado, executar) => {
@@ -946,12 +999,9 @@ function inicializarInventario(demoFerramentas) {
         const configuracoes = tx.objectStore('configuracoes');
         const totalFerramentas = ferramentas.count();
         const totalMovimentos = movimentos.count();
-        const restaurado = configuracoes.get('backupRestaurado');
-        const revisaoAnterior = configuracoes.get(CHAVE_REVISAO);
-        const inicializado = configuracoes.get('inventarioInicializado');
+        const { inicializado, baseNova } = consultarEstadoDemonstracao(configuracoes);
         inicializado.onsuccess = () => executar(() => {
-            const semear = !inicializado.result && !restaurado.result && !revisaoAnterior.result
-                && !totalFerramentas.result && !totalMovimentos.result;
+            const semear = baseNova() && !totalFerramentas.result && !totalMovimentos.result;
             resultado(() => semear);
             if (inicializado.result) return;
 
@@ -988,5 +1038,6 @@ window.DB = {
     prepararRestauracao,
     importarDados,
     lerInventario,
+    consultarBaseNova,
     inicializarInventario
 };

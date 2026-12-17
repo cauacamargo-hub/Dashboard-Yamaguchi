@@ -283,9 +283,11 @@ function confirmarDevolucaoPastilha(movimento, recuperada = false) {
     ultimoResponsavelPastilha = { sessao, nome: movimento.responsavel };
     const { condicao, unidade } = movimento.controle_pastilha;
     const etiquetada = condicao === 'reutilizavel' && unidade === 'un';
-    const comprovante = etiquetada ? etiqueta ?? movimento.referencia : movimento.referencia;
+    const lote = etiquetada && movimento.quantidade > 1;
+    const comprovante = lote ? `${movimento.referencia} a ${referenciaParcelaDevolucao(movimento.referencia, movimento.quantidade)}`
+        : (etiquetada ? etiqueta ?? movimento.referencia : movimento.referencia);
     const mensagem = recuperada ? 'Esta devolução já estava registrada.' : 'Devolução de pastilha registrada.';
-    const identificacao = etiquetada ? 'Etiqueta' : 'Referência';
+    const identificacao = lote ? 'Etiquetas' : (etiquetada ? 'Etiqueta' : 'Referência');
     mostrarToast(`${mensagem} ${identificacao} ${comprovante}.`, 'success');
 }
 
@@ -296,7 +298,13 @@ function conciliarDevolucaoPastilha({ ferramentas, movimentos, revisao }, aberta
     const registrada = rascunho.enviada && movimentos.find(m => m.referencia === referencia && m.saida_id === saida.id
         && m.ferramenta_id === ferramenta.id && m.natureza === 'devolucao' && m.controle_pastilha);
     if (registrada) {
-        confirmarDevolucaoPastilha(registrada, true);
+        const quantidade = movimentos.reduce((total, m) => {
+            const parcela = Number(m.referencia?.slice(referencia.length + 1));
+            return m.saida_id === saida.id && m.ferramenta_id === ferramenta.id && m.data_movimento === registrada.data_movimento && parcela > 1
+                && Number.isSafeInteger(parcela) && m.referencia === referenciaParcelaDevolucao(referencia, parcela)
+                ? total + m.quantidade : total;
+        }, registrada.quantidade);
+        confirmarDevolucaoPastilha({ ...registrada, quantidade }, true);
         return true;
     }
     if (revisao <= rascunho.revisao) return false;
@@ -370,9 +378,12 @@ function atualizarDevolucaoPastilha() {
     const medir = unidade && medicao.value === 'medir';
     const reutilizar = unidade && condicao === 'reutilizavel';
     const apontar = unidade && Boolean(medicao.value);
-    quantidade.max = reutilizar || apontar ? Math.min(1, saida.quantidade) : saida.quantidade;
-    quantidade.readOnly = reutilizar || apontar;
-    if (quantidade.readOnly) quantidade.value = '1';
+    quantidade.max = saida.quantidade;
+    const qtd = quantidade.valueAsNumber;
+    const limite = campoPastilha('limite-quantidade');
+    limite.textContent = quantidade.validity.rangeOverflow ? `Restam ${saida.quantidade} ${ferramenta.unidade} para devolver.`
+        : (apontar && qtd > 1 ? 'O apontamento vale para a primeira pastilha. As demais ficam sem apontamento.' : '');
+    limite.hidden = !limite.textContent;
     campoPastilha('medicao').hidden = !unidade;
     medicao.disabled = !unidade;
     campoPastilha('apontamento').hidden = !medir;
@@ -395,14 +406,14 @@ function atualizarDevolucaoPastilha() {
     const dica = campoPastilha('dica-etiqueta');
     dica.hidden = !reutilizar;
     dica.textContent = etiqueta ? `Mantenha a etiqueta ${etiqueta} com a pastilha.`
-        : `Após registrar, identifique a pastilha ou o porta-pastilha com a etiqueta ${referencia}.`;
+        : (qtd > 1 && quantidade.validity.valid ? `Use uma etiqueta por unidade, de ${referencia} a ${referenciaParcelaDevolucao(referencia, qtd)}.`
+            : `Após registrar, identifique a pastilha ou o porta-pastilha com a etiqueta ${referencia}.`);
     campoPastilha('retirada').textContent =
         `Retirada #${saida.id} · ${saida.ferramenta_nome} · ${saida.quantidade} ${ferramenta.unidade} em aberto`
         + (etiqueta ? ` · Etiqueta ${etiqueta}` : '')
         + (unidade ? '' : '. Unidade legada. Apontamento por aresta indisponível.');
     campoPastilha('salvar').disabled = saida.quantidade === 0;
-    const qtd = quantidade.valueAsNumber;
-    const previa = Number.isSafeInteger(qtd) && qtd > 0 && qtd <= saida.quantidade && condicao
+    const previa = Number.isSafeInteger(qtd) && quantidade.validity.valid && condicao
         ? `Volta ao estoque: ${condicao === 'reutilizavel' ? qtd : 0} · Restam em aberto: ${saida.quantidade - qtd}`
         : '';
     if (campoPastilha('previa').textContent !== previa) campoPastilha('previa').textContent = previa;
