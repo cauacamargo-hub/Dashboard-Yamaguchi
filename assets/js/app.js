@@ -334,7 +334,7 @@ function confirmar(titulo, mensagem, txtConfirmar = 'Confirmar', copia, limiteQu
     backup.hidden = !copia;
     verificar.hidden = !copia;
     status.hidden = !copia;
-    status.textContent = '';
+    status.textContent = copia ? 'Para liberar Restaurar, baixe o backup atual e selecione a cópia de segurança recém-baixada.' : '';
     const verificacao = document.getElementById('confirm-backup-verificado');
     verificacao.value = '';
     verificar.onclick = () => verificacao.click();
@@ -357,7 +357,7 @@ function confirmar(titulo, mensagem, txtConfirmar = 'Confirmar', copia, limiteQu
         botao.disabled = true;
         let igual = false;
         try {
-            igual = Boolean(arquivo && copia && await arquivo.text() === copia.texto);
+            igual = Boolean(arquivo && copia && (await arquivo.text()).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n') === copia.texto);
         } catch {
             // Arquivo ilegível não permite sobrescrever o inventário.
         }
@@ -365,11 +365,12 @@ function confirmar(titulo, mensagem, txtConfirmar = 'Confirmar', copia, limiteQu
         botao.disabled = !igual;
         status.textContent = igual ? 'Cópia do inventário atual conferida.' :
             'O arquivo não corresponde à cópia atual. Baixe e selecione novamente o JSON salvo.';
+        if (igual) copia.aoVerificar?.(arquivo.name);
     };
     backup.onclick = copia ? () => {
         try {
             baixarArquivo(new Blob([copia.texto], { type: 'application/json' }), copia.nome);
-            if (botao.disabled) status.textContent = 'Após salvar, selecione o arquivo em Conferir arquivo salvo.';
+            if (botao.disabled) status.textContent = `Após baixar, selecione ${copia.nome} em Selecionar cópia de segurança.`;
         } catch (err) {
             mostrarErroGranular(err, 'relatorios-exportar-json');
         }
@@ -573,6 +574,10 @@ function dataLocalISO(date = new Date()) {
     return `${ano}-${mes}-${dia}`;
 }
 
+function normalizarBusca(texto) {
+    return texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+}
+
 function celulaCSV(valor) {
     let texto = String(valor ?? '');
     if (typeof valor === 'string' && /^(?:[\t\r\n]|[\s\u200B]*[=+@\-＝＋＠－])/.test(texto)) {
@@ -631,10 +636,13 @@ function preencherBadgeMovimento(badge, movimento) {
     badge.append(rotuloMovimento(movimento));
 }
 
+function rotuloCondicaoPastilha(condicao) {
+    return { reutilizavel: 'Reutilizável', desgaste: 'Fim de vida por desgaste', quebrada: 'Quebrada ou lascada' }[condicao] ?? '';
+}
+
 function resumoDevolucaoPastilha(movimento) {
-    const condicao = movimento.controle_pastilha?.condicao;
-    const rotulo = { reutilizavel: 'Reutilizável', desgaste: 'Fim de vida', quebrada: 'Quebrada ou lascada' }[condicao];
-    return rotulo ? `${rotulo} · Volta ao estoque: ${condicao === 'reutilizavel' ? movimento.quantidade : 0}` : '';
+    const rotulo = rotuloCondicaoPastilha(movimento.controle_pastilha?.condicao);
+    return rotulo ? `${rotulo} · Volta ao estoque: ${creditoEntradaMovimento(movimento)}` : '';
 }
 
 /** Atualiza o badge de alerta na sidebar */

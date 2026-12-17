@@ -63,11 +63,12 @@ window.Ferramentas = {
     async carregar() {
         const vigente = iniciarCarregamento('ferramentas');
         try {
-            const ferramentas = await DB.listarFerramentas();
+            const [ferramentas, solicitacoes] = await Promise.all([DB.listarFerramentas(), DB.listarSolicitacoesCompra()]);
             if (!vigente()) return;
             _fer.todos = ferramentas;
             atualizarBadgeSidebar(ferramentas);
             this.filtrar(false);
+            Solicitacoes.renderizar(solicitacoes, ferramentas);
             this.registrarEventos();
         } catch (err) {
             if (vigente()) mostrarErroGranular(err, 'ferramentas-carregar');

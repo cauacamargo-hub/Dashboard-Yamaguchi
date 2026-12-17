@@ -14,8 +14,11 @@ const DB_NAME = 'YamaguchiDB';
 // Impede que uma versão antiga grave entradas sem aplicar as regras de pastilha.
 const DB_VERSION = 6;
 const CHAVE_REVISAO = 'revisaoInventario';
+const CHAVE_BACKUP_VERIFICADO = 'ultimoBackupVerificado';
+const CHAVE_SOLICITACOES = 'solicitacoesCompra';
 const VERSAO_BACKUP = '1.1';
 const VERSAO_BACKUP_PASTILHA = '1.2';
+const VERSAO_BACKUP_SOLICITACOES = '1.3';
 
 // ============================================================
 // CACHE DA CONEXÃO IDB
@@ -493,11 +496,14 @@ function prepararMovimento(movimento) {
     return { ...movimento, ferramenta_id, quantidade, data_movimento };
 }
 
+function creditoEntradaMovimento({ controle_pastilha, quantidade }) {
+    const condicao = controle_pastilha?.condicao;
+    return condicao === undefined || condicao === 'reutilizavel' ? quantidade : 0;
+}
+
 function registrarMovimentoNosStores(ferramentas, movimentos, ferramenta, movimento) {
     const saldo = ferramenta.qtd_atual;
-    const condicao = movimento.controle_pastilha?.condicao;
-    const credito = condicao === undefined || condicao === 'reutilizavel' ? movimento.quantidade : 0;
-    const novoSaldo = saldo + (movimento.tipo === 'entrada' ? credito : -movimento.quantidade);
+    const novoSaldo = saldo + (movimento.tipo === 'entrada' ? creditoEntradaMovimento(movimento) : -movimento.quantidade);
     if (novoSaldo < 0) throw new Error(`Estoque insuficiente! Disponível: ${saldo} ${ferramenta.unidade}`);
     validarSaldos({ ...ferramenta, qtd_atual: novoSaldo });
     ferramentas.put({ ...ferramenta, qtd_atual: novoSaldo });
@@ -608,18 +614,78 @@ function contarMovimentosPorFerramenta(id) {
     });
 }
 
-function lerInventario(comRevisao = false) {
-    const stores = comRevisao ? ['ferramentas', 'movimentos', 'configuracoes'] : ['ferramentas', 'movimentos'];
+function lerInventario(comRevisao = false, comSolicitacoes = false) {
+    const stores = ['ferramentas', 'movimentos'];
+    if (comRevisao || comSolicitacoes) stores.push('configuracoes');
     return executarTransacao(stores, 'readonly', (tx, resultado) => {
         const ferramentas = tx.objectStore('ferramentas').getAll();
         const movimentos = tx.objectStore('movimentos').getAll();
         const revisao = comRevisao ? tx.objectStore('configuracoes').get(CHAVE_REVISAO) : null;
+        const solicitacoes = comSolicitacoes ? tx.objectStore('configuracoes').get(CHAVE_SOLICITACOES) : null;
         resultado(() => ({
             ...(revisao && { revisao: revisao.result ?? 0 }),
+            ...(solicitacoes && { solicitacoes: solicitacoes.result ?? [] }),
             ferramentas: ferramentas.result,
             movimentos: ordenarMovimentos(movimentos.result),
         }));
     });
+}
+
+function listarSolicitacoesCompra() {
+    return executarTransacao('configuracoes', 'readonly', (tx, resultado) => {
+        const pedido = tx.objectStore('configuracoes').get(CHAVE_SOLICITACOES);
+        resultado(() => pedido.result ?? []);
+    });
+}
+
+function validarDadosSolicitacao({ item, quantidade, maquina, prioridade }) {
+    if (typeof item !== 'string' || !item.trim() || item.length > 200) throw new Error('Informe a descrição ou o código do item (até 200 caracteres).');
+    if (!inteiroPositivo(quantidade) || quantidade > 999999) throw new Error('Informe uma quantidade inteira entre 1 e 999.999.');
+    if (typeof maquina !== 'string' || maquina.length > 100 || !['', 'normal', 'urgente'].includes(prioridade)) {
+        throw new Error('Confira a máquina e a prioridade da solicitação.');
+    }
+    if (!maquina.trim() && !prioridade) throw new Error('Informe a máquina ou selecione uma prioridade.');
+}
+
+function gravarSolicitacoesCompra(alterar, ferramentaOriginal) {
+    return gravarInventario(ferramentaOriginal ? ['ferramentas'] : [], (tx, resultado, executar) => {
+        const config = tx.objectStore('configuracoes');
+        const ferramenta = ferramentaOriginal && tx.objectStore('ferramentas').get(ferramentaOriginal.id);
+        const pedido = config.get(CHAVE_SOLICITACOES);
+        pedido.onsuccess = () => executar(() => {
+            if (ferramenta) verificarIdentidadeFerramenta(ferramenta.result, ferramentaOriginal);
+            const lista = pedido.result ?? [];
+            const registro = alterar(lista, ferramenta?.result);
+            config.put(lista, CHAVE_SOLICITACOES);
+            resultado(() => registro);
+        });
+    });
+}
+
+function adicionarSolicitacaoCompra({ item, quantidade, maquina, prioridade }) {
+    validarDadosSolicitacao({ item, quantidade, maquina, prioridade });
+    const registro = { id: crypto.randomUUID(), item: item.trim(), quantidade, maquina: maquina.trim(), prioridade,
+        criada_em: new Date().toISOString() };
+    return gravarSolicitacoesCompra(lista => {
+        lista.unshift(registro);
+        return registro;
+    });
+}
+
+function atualizarSolicitacaoCompra(id, campo, ferramentaOriginal) {
+    if (campo !== 'encaminhada' && (campo !== 'vinculo' || !ferramentaOriginal)) {
+        throw new Error('Selecione uma ação válida para a solicitação.');
+    }
+    return gravarSolicitacoesCompra((lista, ferramenta) => {
+        const registro = lista.find(s => s.id === id);
+        if (!registro) throw new Error('Solicitação não encontrada. Atualize a lista.');
+        if (campo === 'encaminhada') registro.encaminhada_em ??= new Date().toISOString();
+        if (campo === 'vinculo') {
+            if (registro.vinculo) throw new Error('Esta solicitação já tem um cadastro vinculado.');
+            registro.vinculo = { id: ferramenta.id, data_cadastro: ferramenta.data_cadastro, codigo: ferramenta.codigo };
+        }
+        return registro;
+    }, ferramentaOriginal);
 }
 
 // ============================================================
@@ -631,19 +697,35 @@ function lerInventario(comRevisao = false) {
  * Usado para gerar backup portátil (.json) para migração entre máquinas.
  * @returns {Promise<Object>} { ferramentas, movimentos, exportado_em, versao }
  */
-function montarBackup({ ferramentas, movimentos }) {
+function montarBackup({ ferramentas, movimentos, solicitacoes }) {
     const contemPastilhas = ferramentas.some(f => f.arestas_por_pastilha !== undefined)
         || movimentos.some(m => m.controle_pastilha !== undefined);
-    const versao = contemPastilhas ? VERSAO_BACKUP_PASTILHA : VERSAO_BACKUP;
-    return { versao, exportado_em: new Date().toISOString(), ferramentas, movimentos };
+    const versao = solicitacoes.length ? VERSAO_BACKUP_SOLICITACOES : (contemPastilhas ? VERSAO_BACKUP_PASTILHA : VERSAO_BACKUP);
+    return { versao, exportado_em: new Date().toISOString(), ferramentas, movimentos,
+        ...(solicitacoes.length && { solicitacoes }) };
 }
 
 async function exportarDados() {
-    return montarBackup(await lerInventario());
+    return montarBackup(await lerInventario(false, true));
+}
+
+function obterUltimoBackupVerificado() {
+    return executarTransacao('configuracoes', 'readonly', (tx, resultado) => {
+        const pedido = tx.objectStore('configuracoes').get(CHAVE_BACKUP_VERIFICADO);
+        resultado(() => pedido.result);
+    });
+}
+
+function registrarBackupVerificado(nome, exportadoEm) {
+    return executarTransacao('configuracoes', 'readwrite', (tx, resultado) => {
+        const registro = { nome, exportado_em: exportadoEm, verificado_em: new Date().toISOString() };
+        tx.objectStore('configuracoes').put(registro, CHAVE_BACKUP_VERIFICADO);
+        resultado(() => registro);
+    });
 }
 
 async function prepararRestauracao() {
-    const inventario = await lerInventario(true);
+    const inventario = await lerInventario(true, true);
     return { revisao: inventario.revisao, backup: montarBackup(inventario) };
 }
 
@@ -675,10 +757,11 @@ function validarBackup(dados) {
     const dataOpcional = valor => valor === undefined || valor === '' || dataCalendarioISO(valor);
 
     validarCamposBackup(dados, 'backup', {
-        versao: valor => ['1.0', VERSAO_BACKUP, VERSAO_BACKUP_PASTILHA].includes(valor),
+        versao: valor => ['1.0', VERSAO_BACKUP, VERSAO_BACKUP_PASTILHA, VERSAO_BACKUP_SOLICITACOES].includes(valor),
         exportado_em: dataHoraISO,
         ferramentas: Array.isArray,
         movimentos: Array.isArray,
+        solicitacoes: valor => dados.versao === VERSAO_BACKUP_SOLICITACOES ? Array.isArray(valor) : valor === undefined,
     });
 
     const camposFerramenta = {
@@ -710,14 +793,14 @@ function validarBackup(dados) {
     };
 
     const ferramentasPorId = new Map();
-    const aceitaPastilhas = dados.versao === VERSAO_BACKUP_PASTILHA;
+    const aceitaPastilhas = [VERSAO_BACKUP_PASTILHA, VERSAO_BACKUP_SOLICITACOES].includes(dados.versao);
     const codigos = new Set();
     let maiorIdFerramenta = 0;
     dados.ferramentas.forEach((ferramenta, i) => {
         const caminho = `ferramentas[${i}]`;
         validarCamposBackup(ferramenta, caminho, camposFerramenta);
         if (!aceitaPastilhas && ferramenta.arestas_por_pastilha !== undefined) {
-            throw new Error(`Backup inválido em ${caminho}. O controle de pastilha exige a versão 1.2.`);
+            throw new Error(`Backup inválido em ${caminho}. O controle de pastilha exige a versão 1.2 ou superior.`);
         }
         validarConfiguracaoPastilha(ferramenta);
         if (ferramentasPorId.has(ferramenta.id)) throw new Error(`Backup inválido em ${caminho}.id. ID repetido.`);
@@ -737,7 +820,7 @@ function validarBackup(dados) {
         const caminho = `movimentos[${i}]`;
         validarCamposBackup(movimento, caminho, camposMovimento);
         if (!aceitaPastilhas && movimento.controle_pastilha !== undefined) {
-            throw new Error(`Backup inválido em ${caminho}. O controle de pastilha exige a versão 1.2.`);
+            throw new Error(`Backup inválido em ${caminho}. O controle de pastilha exige a versão 1.2 ou superior.`);
         }
         const { natureza, referencia, saida_id, saldo_anterior, saldo_novo } = movimento;
         const tipoValido = natureza === undefined || natureza === 'ajuste'
@@ -796,6 +879,24 @@ function validarBackup(dados) {
         }
     }
 
+    const idsSolicitacoes = new Set();
+    for (const [i, solicitacao] of (dados.solicitacoes ?? []).entries()) {
+        const caminho = `solicitacoes[${i}]`;
+        validarCamposBackup(solicitacao, caminho, {
+            id: valor => typeof valor === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(valor),
+            criada_em: dataHoraISO,
+            encaminhada_em: valor => valor === undefined || dataHoraISO(valor),
+        });
+        validarDadosSolicitacao(solicitacao);
+        if (idsSolicitacoes.has(solicitacao.id)) throw new Error(`Backup inválido em ${caminho}.id. ID repetido.`);
+        idsSolicitacoes.add(solicitacao.id);
+        if (solicitacao.vinculo !== undefined) {
+            validarCamposBackup(solicitacao.vinculo, `${caminho}.vinculo`, {
+                id: inteiroPositivo, data_cadastro: dataHoraISO, codigo: texto,
+            });
+            maiorIdHistorico = Math.max(maiorIdHistorico, solicitacao.vinculo.id);
+        }
+    }
     const idParaReservar = maiorIdHistorico > maiorIdFerramenta ? maiorIdHistorico : 0;
     return { idParaReservar, movimentosSemFerramenta };
 }
@@ -812,10 +913,12 @@ async function importarDados(dados, { revisao, copiaConfirmada = false } = {}) {
     return gravarInventario(['ferramentas', 'movimentos', 'bi_cache'], (tx, resultado, executar) => {
         const ferramentas = tx.objectStore('ferramentas');
         const movimentos = tx.objectStore('movimentos');
+        const config = tx.objectStore('configuracoes');
         const totalFerramentas = ferramentas.count();
         const totalMovimentos = movimentos.count();
-        totalMovimentos.onsuccess = () => executar(() => {
-            if ((totalFerramentas.result || totalMovimentos.result) && !copiaConfirmada) {
+        const solicitacoes = config.get(CHAVE_SOLICITACOES);
+        solicitacoes.onsuccess = () => executar(() => {
+            if ((totalFerramentas.result || totalMovimentos.result || solicitacoes.result?.length) && !copiaConfirmada) {
                 throw new Error('Salve e confirme o backup do inventário atual antes de restaurar.');
             }
             ferramentas.clear();
@@ -828,7 +931,8 @@ async function importarDados(dados, { revisao, copiaConfirmada = false } = {}) {
                 ferramentas.delete(idParaReservar);
             }
             tx.objectStore('bi_cache').clear();
-            tx.objectStore('configuracoes').put(true, 'backupRestaurado');
+            config.put(copia.solicitacoes ?? [], CHAVE_SOLICITACOES);
+            config.put(true, 'backupRestaurado');
             resultado(() => ({ movimentosSemFerramenta }));
         });
     }, revisao);
@@ -872,9 +976,14 @@ window.DB = {
     atualizarFerramenta,
     excluirFerramenta,
     listarMovimentos,
+    listarSolicitacoesCompra,
+    adicionarSolicitacaoCompra,
+    atualizarSolicitacaoCompra,
     adicionarMovimento,
     contarMovimentosPorFerramenta,
     exportarDados,
+    obterUltimoBackupVerificado,
+    registrarBackupVerificado,
     validarBackup,
     prepararRestauracao,
     importarDados,

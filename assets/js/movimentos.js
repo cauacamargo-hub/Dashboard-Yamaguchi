@@ -11,6 +11,7 @@
 
 window.Movimentos = {
     etiquetas: new Map(),
+    ferramentas: [],
 
     /** Carrega e renderiza a página de movimentos */
     async carregar() {
@@ -24,7 +25,8 @@ window.Movimentos = {
                 if (!this.etiquetas.has(ferramenta_id)) this.etiquetas.set(ferramenta_id, []);
                 this.etiquetas.get(ferramenta_id).push({ id, etiqueta });
             }
-            this.popularSelectFerramentas(ferramentas);
+            this.ferramentas = ferramentas;
+            this.popularSelectFerramentas();
             this.atualizarTipo();
             this.renderizarUltimos(movimentos.slice(0, 15));
             this.registrarEventos();
@@ -34,15 +36,22 @@ window.Movimentos = {
     },
 
     /** Preenche o <select> de ferramentas com as opções disponíveis */
-    popularSelectFerramentas(ferramentas) {
+    popularSelectFerramentas() {
         const sel = document.getElementById('mov-ferramenta');
         const selecionada = sel.selectedOptions[0];
+        const busca = normalizarBusca(document.getElementById('mov-busca').value);
+        const termos = busca.split(/\s+/);
+        const ferramentas = this.ferramentas.filter(f => {
+            const texto = normalizarBusca(`${f.codigo} ${f.nome}`);
+            return termos.every(termo => texto.includes(termo));
+        });
         const opcoes = document.createDocumentFragment();
         sel.innerHTML = '<option value="">Selecione a ferramenta...</option>';
         ferramentas.forEach(f => {
             const opt = document.createElement('option');
             opt.value = f.id;
             opt.textContent = `[${f.codigo}] ${f.nome}`;
+            opt.dataset.codigo = f.codigo;
             opt.dataset.qtd = f.qtd_atual;
             opt.dataset.unidade = f.unidade;
             opt.dataset.minima = f.qtd_minima;
@@ -54,6 +63,12 @@ window.Movimentos = {
             opcoes.appendChild(opt);
         });
         sel.appendChild(opcoes);
+        if (sel.value !== selecionada?.value) document.getElementById('mov-pastilha-origem').value = 'sem_historico';
+        const status = document.getElementById('mov-busca-status');
+        status.textContent = busca ? (ferramentas.length
+            ? `${ferramentas.length} ${ferramentas.length === 1 ? 'ferramenta encontrada' : 'ferramentas encontradas'}`
+            : 'Nenhuma ferramenta encontrada.') : '';
+        document.getElementById('mov-solicitar-item').hidden = !busca || ferramentas.length > 0;
     },
 
     /** Registra os event listeners do formulário (com AbortController para limpeza automática) */
@@ -61,10 +76,35 @@ window.Movimentos = {
         const selFerramenta = document.getElementById('mov-ferramenta');
         const form = document.getElementById('form-movimento');
         const btnLimpar = document.getElementById('btn-limpar-mov');
+        const busca = document.getElementById('mov-busca');
         const radios = document.querySelectorAll('input[name="mov-tipo"]');
 
         // Registra listeners com gerenciador robusto
         const listeners = [
+            { element: document.getElementById('mov-solicitar-item'), event: 'click', handler: () => {
+                const item = busca.value.trim();
+                navegarPara('ferramentas');
+                Solicitacoes.abrirPedido(item);
+            } },
+            { element: busca, event: 'input', handler: () => {
+                this.popularSelectFerramentas();
+                this.atualizarTipo();
+            } },
+            { element: busca, event: 'keydown', handler: evento => {
+                if (evento.key !== 'Enter' || evento.isComposing) return;
+                evento.preventDefault();
+                if (selFerramenta.options.length === 2 && !selFerramenta.value) {
+                    selFerramenta.selectedIndex = 1;
+                    selFerramenta.dispatchEvent(new Event('change'));
+                }
+                if (selFerramenta.options.length > 1) selFerramenta.focus();
+            } },
+            { element: document.getElementById('mov-localizar-retirada'), event: 'click', handler: () => {
+                const filtro = document.getElementById('emuso-busca');
+                filtro.value = selFerramenta.selectedOptions[0]?.dataset.codigo ?? '';
+                navegarPara('emuso');
+                filtro.focus();
+            } },
             { element: selFerramenta, event: 'change', handler: () => {
                 document.getElementById('mov-pastilha-origem').value = 'sem_historico';
                 this.atualizarTipo();
@@ -72,6 +112,7 @@ window.Movimentos = {
             { element: document.getElementById('mov-pastilha-origem'), event: 'change', handler: () => this.atualizarTipo() },
             { element: btnLimpar, event: 'click', handler: () => {
                 form.reset();
+                this.popularSelectFerramentas();
                 this.atualizarTipo();
             }},
         ];
@@ -244,7 +285,8 @@ window.Movimentos = {
             mostrarToast(`${tipoLabel} registrada com sucesso!`, tipo === 'entrada' ? 'success' : 'info');
 
             // Recarrega tudo para atualizar estoque e lista
-            document.getElementById('form-movimento').reset();
+            form.reset();
+            this.popularSelectFerramentas();
             // Sincroniza a UI do botão e dos campos após o reset automático
             this.atualizarTipo();
             await inventarioAlterado();

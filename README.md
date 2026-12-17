@@ -16,7 +16,7 @@ Entregue a pasta completa com o [guia rápido do piloto](GUIA-DO-PILOTO.txt) e o
 4. Entre como **Encarregado** para operar ou restaurar uma base. Os dados ficam no **IndexedDB** do perfil e da origem usados.
 5. Para experimentar com dados fictícios, o encarregado ativo pode escolher **Carregar demonstração** na **Visão Geral** de uma base vazia. Essa opção exige uma base nova e nunca restaurada.
 
-> Os dados ficam vinculados ao perfil e à origem aberta no navegador. Gere um **Backup JSON** antes de trocar de navegador, mudar de origem ou limpar os dados do site. Para restaurar, entre como encarregado com período ativo e use **Relatórios → Importar**.
+> Os dados ficam vinculados ao perfil e à origem aberta no navegador. Gere um **Backup JSON** antes de trocar de navegador, mudar de origem ou limpar os dados do site. Para restaurar, entre como encarregado com período ativo e use **Relatórios → Selecionar backup JSON**.
 
 ---
 
@@ -32,13 +32,13 @@ O piloto é aplicado pelo código local. O acesso ao computador e ao perfil do n
 
 ## Checklist de entrega no posto
 
-1. **Antes da troca.** Pause os lançamentos. Confirme a pasta ou o endereço da PWA, o navegador e o perfil em uso. Em **Relatórios → Backup JSON**, salve uma cópia datada fora do perfil, de preferência fora do posto. Confirme que o arquivo abre como JSON. Registre os saldos dos itens a conferir, as retiradas em aberto, as etiquetas reutilizáveis em estoque e os últimos movimentos.
-2. **Atualize o pacote inteiro.** Em modo arquivo, substitua a pasta da aplicação mantendo juntos `index.html`, `assets/`, `manifest.json` e `sw.js`. Confira se o mesmo perfil e caminho reabrem a base esperada. Em modo PWA, publique todos os arquivos no mesmo endereço, abra o painel com o servidor acessível, feche as abas e janelas instaladas do painel e reabra no mesmo perfil. Esta entrega usa cache PWA **1.21** e IndexedDB **v6**. Preserve os dados do site.
+1. **Antes da troca.** Pause os lançamentos. Confirme a pasta ou o endereço da PWA, o navegador e o perfil em uso. Em **Relatórios → Backup JSON**, salve uma cópia fora do perfil, de preferência fora do posto. Use **Verificar backup JSON** para conferir o arquivo salvo. Registre os saldos dos itens a conferir, as retiradas em aberto, as etiquetas reutilizáveis em estoque e os últimos movimentos.
+2. **Atualize o pacote inteiro.** Em modo arquivo, substitua a pasta da aplicação mantendo juntos `index.html`, `assets/`, `manifest.json` e `sw.js`. Confira se o mesmo perfil e caminho reabrem a base esperada. Em modo PWA, publique todos os arquivos no mesmo endereço, abra o painel com o servidor acessível, feche as abas e janelas instaladas do painel e reabra no mesmo perfil. Esta entrega usa cache PWA **1.27** e IndexedDB **v6**. Preserve os dados do site.
 3. **Confirme a recarga offline.** Depois de o pacote carregar, desative a rede no posto de teste e reabra o painel. Confira login de **Encarregado**, o fluxo de **Devolver pastilha** e **Analytics → Desempenho de pastilhas**. Compare os saldos, as pendências, os movimentos recentes e as etiquetas reutilizáveis com os registros da etapa 1.
-4. **Restaure se precisar recuperar a base.** Entre como **Encarregado** ativo no destino e abra **Relatórios → Importar**. Confira nome, data e contagens do JSON recebido. Se o destino já tiver dados, use **Baixar backup atual** e depois **Conferir arquivo salvo** para selecionar a salvaguarda que acabou de baixar. Confirme a substituição, reabra o painel e refaça a conferência. Se o inventário do destino mudar durante o processo, gere e confira outra salvaguarda. O JSON substitui o estoque e o histórico do destino. Senhas, código de recuperação e prazos são da instalação.
+4. **Restaure se precisar recuperar a base.** Entre como **Encarregado** ativo no destino e abra **Relatórios → Selecionar backup JSON**. Confira nome, data e contagens do JSON recebido. Se o destino já tiver dados, use **Baixar backup atual** e depois **Selecionar cópia de segurança** para selecionar a salvaguarda que acabou de baixar. Confirme a substituição, reabra o painel e refaça a conferência. Se o inventário do destino mudar durante o processo, gere e confira outra salvaguarda. O JSON substitui o estoque, o histórico e as solicitações de compra do destino. Senhas, código de recuperação e prazos são da instalação.
 5. **Confira o físico com o encarregado.** Conte as pastilhas utilizáveis e confronte com **Ferramentas**. Confira as retiradas em **Em Uso** e faça a correspondência de cada etiqueta física reutilizável com a opção em **Movimentos**. Separe quebradas e esgotadas do estoque utilizável. Se houver divergência, pause os lançamentos da ferramenta até conciliar saldos, pendências e etiquetas. Ao fim do turno, salve outra cópia JSON fora do posto.
 
-O pacote anterior não abre o banco após a migração para v6. Se precisar voltar à versão anterior, use outro perfil com o backup anterior à troca. Guarde também o JSON 1.2 da versão atual para recuperar os lançamentos de Pastilhas em uma instalação compatível.
+Pacotes anteriores ao IndexedDB v6 precisam de outro perfil e do backup anterior à migração para serem usados novamente. Guarde também o JSON atual para recuperar os lançamentos de Pastilhas e de Compras em uma instalação compatível. Bases com solicitações de compra usam JSON 1.3.
 
 ---
 
@@ -76,6 +76,8 @@ DashboardYamaguchi/
 - **Adicionar** nova ferramenta via modal
 - **Editar** ferramenta existente
 - **Excluir** com confirmação
+- **Solicitar item faltante** registra descrição ou código, quantidade e máquina ou prioridade. O atalho também aparece quando a busca em **Movimentos** não encontra o item.
+- Em **Solicitações de compra**, use **Abrir para Compras** para copiar ou imprimir o pedido. Depois de repassá-lo, use **Marcar como encaminhada**. Quando a ferramenta existir no catálogo, escolha **Vincular ferramenta** na mesma solicitação. Essas ações preservam os saldos e o histórico de movimentos.
 
 #### Campos da Ferramenta:
 | Campo | Descrição |
@@ -93,13 +95,14 @@ DashboardYamaguchi/
 
 ### 🔄 Movimentos
 - Formulário lateral rápido para registrar **entrada** ou **saída**
+- Busca da ferramenta por código ou nome e atalho **Localizar retirada para devolver**
 - Mostra estoque disponível ao selecionar a ferramenta
 - Campos de máquina destino e previsão de retorno (para saídas)
 - Lista dos 15 movimentos mais recentes
 
 ### Em Uso e controle de Pastilhas
 
-**Em Uso** exibe saídas pendentes e prazos de retorno. Use **Devolver** na linha da retirada para registrar a quantidade total ou parcial. **Reposição**, em **Movimentos**, registra compras ou outra entrada de estoque. Entradas legadas sem vínculo continuam sendo interpretadas por ordem cronológica.
+**Em Uso** exibe saídas pendentes e prazos de retorno. Busque por ferramenta, máquina, responsável, número da retirada ou etiqueta e use **Devolver** na linha correspondente. **Reposição**, em **Movimentos**, registra compras ou outra entrada de estoque. Entradas legadas sem vínculo continuam sendo interpretadas por ordem cronológica.
 
 1. Em **Ferramentas**, cadastre a pastilha como **Inserto**, em **Unidade (un)**, e informe quantas pontas podem ser usadas.
 2. Em **Movimentos → Saída**, selecione a origem. Use **Nova, confirmada sem uso** para pastilhas verificadas, **Sem histórico** quando a origem for desconhecida e **Reutilização com etiqueta** para retirar uma unidade identificada. Confira a etiqueta antes de registrar a saída.
@@ -109,10 +112,10 @@ DashboardYamaguchi/
    |---|---|---|
    | Reutilizável, com aresta utilizável | Credita a devolução | Após gravar, identifique a pastilha ou seu porta-pastilha com a etiqueta gerada pelo painel. Mantenha a etiqueta nos próximos reusos. |
    | Desgaste normal, fim de vida | Sem crédito | Separe para descarte quando acabarem as arestas utilizáveis. |
-   | Quebrada ou lascada | Sem crédito | Informe a observação e separe a pastilha para descarte. |
+   | Quebrada ou lascada | Sem crédito | Selecione **Lascou** ou **Quebrou**, ou descreva o motivo na observação. Separe a pastilha para descarte. |
 
 4. Para medir a usinagem, registre uma pastilha por vez e informe as peças feitas desde o último apontamento e o estado de cada aresta. Preencha o operador que usinou quando conhecido. Registre zero só quando ele foi apurado. Deixe o campo em branco quando a contagem for desconhecida.
-5. Confira **Volta ao estoque** e **Restam em aberto** antes de gravar. Após uma interrupção, confira em **Relatórios** se o movimento foi registrado antes de tentar lançá-lo novamente.
+5. Confira **Volta ao estoque** e **Restam em aberto** antes de gravar. Se a pendência mudar com o formulário aberto, revise a quantidade atualizada. O painel conserva os campos preenchidos e reconhece uma gravação anterior ao repetir a tentativa no mesmo formulário. Se já tiver fechado o formulário, consulte **Relatórios** antes de iniciar outra devolução.
 
 ### Analytics
 
@@ -120,10 +123,11 @@ DashboardYamaguchi/
 
 ### 📊 Relatórios
 - Tabela paginada (15 por página) de todo o histórico
-- Filtros: texto livre, tipo (entrada/saída), data inicial, data final
-- **Exportar CSV**: baixa o histórico filtrado em formato compatível com Excel
-- **Backup JSON** exporta ferramentas e movimentos em `1.1` para bases sem dados de Pastilhas e em `1.2` se houver configuração ou movimentos do controle de Pastilhas. Confira o download e guarde a cópia fora do perfil.
-- **Importar** aceita JSON `1.0`, `1.1` e `1.2` para o encarregado ativo. Siga a conferência e a salvaguarda do checklist do posto. A restauração também preserva movimentos de ferramentas excluídas.
+- Filtros combináveis por texto, tipo (entrada ou saída), natureza do movimento, condição da pastilha e período. A opção **Sem natureza registrada** encontra movimentos antigos sem classificação. Nas devoluções, a tabela e a busca usam a máquina da retirada vinculada quando preenchida.
+- **Exportar CSV** baixa todo o histórico filtrado em formato compatível com Excel. O arquivo inclui **Condição da pastilha**, **Quantidade devolvida**, **Crédito no estoque** e **Motivo da devolução** em colunas próprias. O motivo inclui a observação registrada. Reposições, retiradas e ajustes ficam com os campos da devolução vazios.
+- **Backup JSON** exporta ferramentas e movimentos em `1.1` para bases sem dados de Pastilhas e em `1.2` se houver configuração ou movimentos do controle de Pastilhas. Quando existem solicitações de compra, o formato `1.3` inclui os pedidos, seus encaminhamentos e os vínculos ao catálogo. O nome usa a data e a hora locais da exportação, com segundos e milissegundos.
+- **Verificar backup JSON** valida o arquivo escolhido sem modificar os saldos ou o histórico. **Relatórios** exibe o nome, a data de exportação e o horário da última verificação naquele perfil. Guarde uma cópia fora do posto e teste a recuperação sem rede em outro perfil. Após restaurar, confira saldos em **Ferramentas**, pendências em **Em Uso** e etiquetas reutilizáveis em **Movimentos**.
+- **Selecionar backup JSON** aceita os formatos `1.0`, `1.1`, `1.2` e `1.3` para o encarregado ativo. A restauração repõe as solicitações da cópia escolhida. Siga a conferência e a salvaguarda do checklist do posto. A restauração também preserva movimentos de ferramentas excluídas.
 
 ---
 
@@ -176,7 +180,7 @@ Use versões atuais de Chrome, Edge ou Firefox, com IndexedDB, Web Crypto e diá
 ## Autor e Versão
 
 - **Desenvolvimento**: Cauã Victor Camargo · Quadscore
-- **Cache PWA desta entrega** · 1.21
+- **Cache PWA desta entrega** · 1.27
 - **Empresa**: Yamaguchi
 - **Data**: Junho 2026
 
@@ -190,6 +194,7 @@ node tests/browser-smoke.mjs 'C:/Program Files/Google/Chrome/Application/chrome.
 node tests/browser-smoke.mjs 'C:/Program Files/Google/Chrome/Application/chrome.exe' --pastilha-pwa-offline-only
 node tests/browser-smoke.mjs 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' --pastilha-only
 node --test tests/pastilha-analytics.mjs
+node tests/backup-recovery.mjs 'C:/Program Files/Google/Chrome/Application/chrome.exe' 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' 1.3
 ```
 
 - Abra em perfil novo e confira que o estoque fica vazio até uma gravação, restauração ou demonstração explícita.
@@ -199,3 +204,4 @@ node --test tests/pastilha-analytics.mjs
 - Em duas abas, encerre o prazo pelo administrador e verifique a recusa de gravação do encarregado. Enquanto o diálogo de restauração estiver aberto, registre um movimento em outra aba e verifique que a restauração pede um novo backup.
 - Use os roteiros do [parecer de homologação](PARECER-PILOTO-PASTILHAS.md#roteiros-executados) para restaurar JSON `1.0`, `1.1` e `1.2` em outra instalação. Confira saldos, IDs, histórico e, para 1.2, etiquetas e pendências. Confirme que senha, prazo e código de recuperação do destino continuam válidos.
 - Rode a bateria dedicada a devolução parcial, ajustes, concorrência por referência e salvaguarda de restauração com `node tests/browser-smoke.mjs '<executável do Chrome ou Edge>' --industrial-only`.
+- O roteiro de recuperação `1.3` executa um turno offline no mesmo perfil, exporta o CSV e o JSON, verifica o backup salvo e restaura em outro perfil também offline. Depois de reabrir o destino, confere saldos, pendências, etiquetas, CSV e solicitações vinculadas.

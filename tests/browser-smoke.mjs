@@ -628,11 +628,11 @@ try {
             const anterior = await run('DB.lerInventario()');
             pwaRelease = 'pastilha-current';
             await run('navigator.serviceWorker.getRegistration().then(r => r.update()).then(() => true)');
-            await waitFor('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)', 'PWA 1.21 aguarda fechar abas');
+            await waitFor('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)', 'PWA 1.27 aguarda fechar abas');
             assert.equal(await run('abrirBanco().then(db => db.version)'), 5);
             await call('Page.navigate', { url: host + 'qa-fixture' });
-            await waitFor(`caches.keys().then(ks => ks.includes('yamaguchi:${escopo}:1.21') && !ks.includes('yamaguchi:${escopo}:1.14'))`,
-                'PWA 1.21 ativa e cache antigo removido');
+            await waitFor(`caches.keys().then(ks => ks.includes('yamaguchi:${escopo}:1.27') && !ks.includes('yamaguchi:${escopo}:1.14'))`,
+                'PWA 1.27 ativa e cache antigo removido');
             await call('Network.enable');
             await call('Network.emulateNetworkConditions', {
                 offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0,
@@ -643,7 +643,7 @@ try {
             const critico = anterior.ferramentas.find(f => f.qtd_atual <= f.qtd_minima);
             await conferirEntregaCompra(`.alerta-estoque button[aria-label="Gerar solicitação para ${critico.codigo}"]`, critico.codigo, critico.nome, 12);
             assert.deepEqual(await run('DB.lerInventario()'), anterior);
-            console.log('PASS pacote real PWA 1.14 → 1.21: espera, ativação, migração v5 → v6 e recarga offline sem alteração da base');
+            console.log('PASS pacote real PWA 1.14 → 1.27: espera, ativação, migração v5 → v6 e recarga offline sem alteração da base');
         }
         if (arquivoOffline) {
             await call('Network.enable');
@@ -653,13 +653,22 @@ try {
         }
         if (!pwa) await navigate(arquivoOffline ? page : host, 9);
         try {
-            await testarInterfacePastilhas({ run, call, click, set, text, waitFor, escape });
+            const baixarCSV = async () => {
+                const anteriores = await readdir(downloads);
+                await click('#btn-exportar-csv');
+                const nome = await until(async () => (await readdir(downloads)).find(n =>
+                    n.startsWith('yamaguchi_historico_') && n.endsWith('.csv') && !anteriores.includes(n)), 'CSV de devoluções');
+                return readFile(join(downloads, nome), 'utf8');
+            };
+            await testarInterfacePastilhas({ run, call, click, set, text, waitFor, escape, baixarCSV });
             if (offline) {
                 assert.equal(await run('navigator.onLine'), false);
                 const antes = await run('DB.lerInventario()');
                 await recarregarComLogin();
                 assert.deepEqual(await run('DB.lerInventario()'), antes);
                 console.log(`PASS ${pwa ? 'PWA atualizada' : 'arquivo local'} offline: inventário e histórico idênticos após recarga`);
+                const { testarSolicitacoesFaltantes } = await import('./solicitacoes-faltantes.mjs');
+                await testarSolicitacoesFaltantes({ run, call, click, set, text, waitFor, recarregarComLogin });
             }
         } catch (erro) {
             if (client.exceptions.length) console.error(client.exceptions.map(ex => ex.exception?.description ?? ex.text));
@@ -918,6 +927,7 @@ try {
         assert.equal(csv.charCodeAt(0), 0xFEFF);
         assert.ok(csv.includes('"Fresa ""Ø"" editada"'));
         assert.ok(csv.includes(`"'=1+1";"Nota; ""A"""`));
+        assert.ok(csv.trimEnd().endsWith(';"";"";"";""'));
 
         await click('#btn-exportar-json');
         const backupName = await until(async () => (await readdir(downloads)).find(n => n.startsWith('yamaguchi_backup_') && n.endsWith('.json')), 'JSON download');

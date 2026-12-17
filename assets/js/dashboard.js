@@ -282,6 +282,7 @@ const textoSolicitacaoCompra = document.getElementById('solicitacao-compra-texto
 const statusSolicitacaoCompra = document.getElementById('solicitacao-compra-status');
 const quantidadeSolicitacaoCompra = document.getElementById('solicitacao-compra-quantidade');
 const unidadeSolicitacaoCompra = document.getElementById('solicitacao-compra-unidade');
+const edicaoSolicitacaoCompra = document.getElementById('solicitacao-compra-edicao');
 let solicitacaoEmLeitura = false;
 let origemSolicitacaoCompra;
 let linhasSolicitacaoCompra;
@@ -299,10 +300,24 @@ function atualizarTextoSolicitacaoCompra() {
 }
 
 function conferirQuantidadeSolicitada() {
+    if (edicaoSolicitacaoCompra.hidden) return true;
     if (atualizarTextoSolicitacaoCompra()) return true;
     statusSolicitacaoCompra.textContent = 'Informe uma quantidade inteira maior que zero ou deixe o campo em branco.';
     quantidadeSolicitacaoCompra.focus();
     return false;
+}
+
+function exibirSolicitacaoCompra(linhas, botao, unidade) {
+    if (solicitacaoCompra.open) return;
+    linhasSolicitacaoCompra = linhas;
+    edicaoSolicitacaoCompra.hidden = unidade === undefined;
+    quantidadeSolicitacaoCompra.value = '';
+    unidadeSolicitacaoCompra.textContent = unidade ?? '';
+    if (edicaoSolicitacaoCompra.hidden) textoSolicitacaoCompra.textContent = linhas.join('\n');
+    else atualizarTextoSolicitacaoCompra();
+    statusSolicitacaoCompra.textContent = '';
+    origemSolicitacaoCompra = botao;
+    solicitacaoCompra.showModal();
 }
 
 async function abrirSolicitacaoCompra(alerta, botao) {
@@ -345,13 +360,7 @@ async function abrirSolicitacaoCompra(alerta, botao) {
         const fornecedor = texto(item.fornecedor);
         if (fornecedor) linhas.push(`Fornecedor cadastrado: ${fornecedor}`);
 
-        linhasSolicitacaoCompra = linhas;
-        quantidadeSolicitacaoCompra.value = '';
-        unidadeSolicitacaoCompra.textContent = unidade;
-        atualizarTextoSolicitacaoCompra();
-        statusSolicitacaoCompra.textContent = '';
-        origemSolicitacaoCompra = botao;
-        solicitacaoCompra.showModal();
+        exibirSolicitacaoCompra(linhas, botao, unidade);
     } catch (erro) {
         if (telaAtiva()) mostrarErroGranular(erro, 'solicitação de compra');
     } finally {
@@ -360,7 +369,7 @@ async function abrirSolicitacaoCompra(alerta, botao) {
 }
 
 quantidadeSolicitacaoCompra.addEventListener('input', () => {
-    if (!solicitacaoCompra.open) return;
+    if (!solicitacaoCompra.open || edicaoSolicitacaoCompra.hidden) return;
     statusSolicitacaoCompra.textContent = '';
     atualizarTextoSolicitacaoCompra();
 });
@@ -398,9 +407,10 @@ solicitacaoCompra.addEventListener('close', () => {
     quantidadeSolicitacaoCompra.value = '';
     unidadeSolicitacaoCompra.textContent = '';
     linhasSolicitacaoCompra = null;
-    if (Acesso.sessao()?.papel === 'encarregado' && App.paginaAtual === 'dashboard') {
-        const destino = origemSolicitacaoCompra?.isConnected ? origemSolicitacaoCompra : document.getElementById('alertas-list');
-        destino.focus();
+    if (Acesso.sessao()?.papel === 'encarregado') {
+        if (origemSolicitacaoCompra?.closest('.page.active')) origemSolicitacaoCompra.focus();
+        else if (App.paginaAtual === 'dashboard') document.getElementById('alertas-list').focus();
+        else if (App.paginaAtual === 'ferramentas') document.getElementById('solicitacoes-title').focus();
     }
     origemSolicitacaoCompra = null;
 });

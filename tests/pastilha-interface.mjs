@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function testarInterfacePastilhas({ run, call, click, set, text, waitFor, escape }) {
+export async function testarInterfacePastilhas({ run, call, click, set, text, waitFor, escape, baixarCSV }) {
     const navegar = pagina => run(`navegarPara(${JSON.stringify(pagina)})`);
     await navegar('ferramentas');
     await click('[aria-label="Editar INS-001"]');
@@ -13,7 +13,7 @@ export async function testarInterfacePastilhas({ run, call, click, set, text, wa
     await set('fer-unidade', 'un', 'change');
     assert.equal(await run('document.getElementById("fer-arestas").required'), true);
     await set('fer-codigo', 'INS-UI');
-    await set('fer-nome', 'Pastilha de teste UI');
+    await set('fer-nome', 'Pastilha de precisão UI');
     await set('fer-categoria', 'torno_cnc');
     await set('fer-qtd-atual', '4');
     await set('fer-qtd-min', '0');
@@ -35,7 +35,14 @@ export async function testarInterfacePastilhas({ run, call, click, set, text, wa
         const anteriores = await run(`DB.listarMovimentos().then(ms => ms.filter(m => m.ferramenta_id === ${id} && m.tipo === 'saida').map(m => m.id))`);
         const novaSaida = `DB.listarMovimentos().then(ms => ms.find(m => m.ferramenta_id === ${id}
             && m.tipo === 'saida' && !${JSON.stringify(anteriores)}.includes(m.id)))`;
-        await set('mov-ferramenta', String(id), 'change');
+        await set('mov-busca', 'inexistente');
+        assert.match(await text('#mov-busca-status'), /Nenhuma ferramenta/);
+        await set('mov-busca', 'ins-ui precisao');
+        assert.match(await text('#mov-busca-status'), /1 ferramenta encontrada/);
+        await run('document.getElementById("mov-busca").focus()');
+        await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', windowsVirtualKeyCode: 13 });
+        await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', windowsVirtualKeyCode: 13 });
+        assert.equal(await run('document.getElementById("mov-ferramenta").value'), String(id));
         await set('mov-quantidade', String(qtd));
         await set('mov-pastilha-origem', origem, 'change');
         if (devolvida) {
@@ -45,6 +52,7 @@ export async function testarInterfacePastilhas({ run, call, click, set, text, wa
             assert.equal(await run('document.getElementById("mov-quantidade").valueAsNumber'), 1);
         }
         await set('mov-responsavel', 'Ana QA');
+        await set('mov-maquina', 'Torno de precisão #2');
         await click('#btn-registrar-mov');
         await waitFor(novaSaida, 'retirada salva');
         const retirada = await run(novaSaida);
@@ -56,7 +64,15 @@ export async function testarInterfacePastilhas({ run, call, click, set, text, wa
     assert.equal(saida.controle_pastilha.arestas_total, 3);
     assert.equal(await saldo(), 2);
     await call('Emulation.setDeviceMetricsOverride', { width: 320, height: 740, deviceScaleFactor: 1, mobile: true });
-    await navegar('emuso');
+    await set('mov-ferramenta', String(id), 'change');
+    await click('#mov-localizar-retirada');
+    await waitFor('document.querySelector("#emuso-tbody [data-saida-id]")', 'retiradas após o atalho');
+    assert.equal(await run('document.activeElement.id'), 'emuso-busca');
+    assert.equal(await run('document.getElementById("emuso-busca").value'), 'INS-UI');
+    await set('emuso-busca', 'cnc inexistente');
+    assert.match(await text('#emuso-busca-status'), /Nenhuma retirada/);
+    await set('emuso-busca', 'torno precisao #2');
+    assert.match(await text('#emuso-busca-status'), /1 retirada encontrada/);
     const botao = `[data-saida-id="${saida.id}"]`;
     await run(`document.querySelector('${botao}').focus()`);
     assert.equal(await run('document.activeElement.dataset.saidaId'), String(saida.id));
@@ -65,27 +81,33 @@ export async function testarInterfacePastilhas({ run, call, click, set, text, wa
     await waitFor('document.getElementById("modal-pastilha").open', 'abertura pelo teclado');
     assert.equal(await run('document.activeElement.id'), 'pastilha-condicao');
     assert.equal(await run('formPastilha.scrollWidth <= formPastilha.clientWidth'), true);
+    assert.equal(await run('document.getElementById("pastilha-motivos").hidden'), true);
     await escape();
     await waitFor(`!modalPastilha.open && document.activeElement.dataset.saidaId === "${saida.id}"`, 'Escape e foco na retirada');
     await click(botao);
     await set('pastilha-condicao', 'quebrada');
     await set('pastilha-responsavel', 'Ana QA');
+    await click('#pastilha-motivos input[value=""]');
     assert.equal(await run('document.getElementById("pastilha-referencia")'), null);
     await click('#pastilha-salvar');
     assert.equal(await run('document.getElementById("pastilha-observacao").validity.valueMissing'), true);
     assert.equal(await saldo(), 2);
-    await set('pastilha-observacao', 'Lascou ao usinar');
+    await click('#pastilha-motivos input[value="Lascou"]');
+    assert.equal(await run('document.getElementById("pastilha-observacao").required'), false);
+    await set('pastilha-observacao', 'Durante o acabamento; aresta "B"');
     assert.match(await text('#pastilha-previa'), /Volta ao estoque: 0 · Restam em aberto: 1/);
     await click('#pastilha-salvar');
     await waitFor('!modalPastilha.open && !salvandoPastilha', 'quebra registrada');
     assert.equal(await saldo(), 2);
     const quebra = await devolucao(saida.id, 'quebrada');
     assert.equal(quebra.quantidade, 1);
+    assert.equal(quebra.observacoes, 'Lascou · Durante o acabamento; aresta "B"');
     assert.match(quebra.referencia, /^P-[0-9A-F]{16}$/);
 
     await click(botao);
     await set('pastilha-condicao', 'reutilizavel');
-    await set('pastilha-responsavel', 'Ana QA');
+    assert.equal(await run('document.getElementById("pastilha-responsavel").value'), 'Ana QA');
+    assert.equal(await run('document.querySelector("#pastilha-motivos input:checked") === null'), true);
     const etiqueta = (await text('#pastilha-dica-etiqueta')).match(/P-[0-9A-F]{16}/)?.[0];
     assert.ok(etiqueta);
     await click('#pastilha-atribuicao summary');
@@ -117,6 +139,8 @@ export async function testarInterfacePastilhas({ run, call, click, set, text, wa
     assert.equal(reuso.quantidade, 1);
     assert.equal(reuso.controle_pastilha.devolucao_anterior_id, reutilizavel.id);
     await navegar('emuso');
+    await set('emuso-busca', etiqueta.toLowerCase());
+    assert.match(await text('#emuso-busca-status'), /1 retirada encontrada/);
     await click(`[data-saida-id="${reuso.id}"]`);
     assert.ok((await text('#pastilha-retirada')).includes(`Etiqueta ${etiqueta}`));
     await set('pastilha-condicao', 'reutilizavel');
@@ -125,6 +149,7 @@ export async function testarInterfacePastilhas({ run, call, click, set, text, wa
     await set('pastilha-medir', 'sem_uso');
     await click('#pastilha-salvar');
     await waitFor('!modalPastilha.open && !salvandoPastilha', 'etiqueta preservada após reuso');
+    await set('emuso-busca', '');
     const novoRetorno = await devolucao(reuso.id, 'reutilizavel');
     assert.notEqual(novoRetorno.referencia, etiqueta);
     const ultimoReuso = await preencherSaida('reuso', 1, { id: novoRetorno.id, etiqueta });
@@ -136,28 +161,7 @@ export async function testarInterfacePastilhas({ run, call, click, set, text, wa
     await click(`[data-saida-id="${ultimoReuso.id}"]`);
     await set('pastilha-condicao', 'desgaste');
     await set('pastilha-responsavel', 'Ana QA');
-    const reposicao = await run(`DB.adicionarMovimento({ ferramenta_id: ${id}, tipo: 'entrada', quantidade: 1, responsavel: 'QA' })`);
-    await click('#pastilha-salvar');
-    await waitFor('/inventário mudou/.test(document.getElementById("pastilha-erro").textContent)', 'revisão desatualizada');
-    assert.equal(await run('document.getElementById("pastilha-responsavel").value'), 'Ana QA');
-    assert.equal(await devolucao(ultimoReuso.id, 'desgaste'), undefined);
-    assert.equal(await run(`DB.listarMovimentos(1).then(ms => ms[0].id)`), reposicao);
-    await run('TelaAcesso.fecharAcoes()');
-    await waitFor('!modalPastilha.open', 'fechamento ao invalidar o diálogo');
-
-    const legado = await run(`DB.listarFerramentas().then(fs => fs.find(f => f.codigo === 'INS-001'))`);
-    const retiradaLegada = await run(`DB.adicionarMovimento({ ferramenta_id: ${legado.id}, tipo: 'saida', quantidade: 1, responsavel: 'QA' })`);
-    await navegar('emuso');
-    await click(`[data-saida-id="${retiradaLegada}"]`);
-    await set('pastilha-condicao', 'desgaste');
-    await set('pastilha-responsavel', 'Ana QA');
-    await click('#pastilha-salvar');
-    await waitFor('!modalPastilha.open && !salvandoPastilha', 'retirada legada encerrada como desgaste');
-    assert.equal((await devolucao(retiradaLegada, 'desgaste')).saida_id, retiradaLegada);
-    assert.equal(await run(`DB.obterFerramenta(${legado.id}).then(f => f.qtd_atual)`), legado.qtd_atual - 1);
-    await click(`[data-saida-id="${ultimoReuso.id}"]`);
-    await set('pastilha-condicao', 'desgaste');
-    await set('pastilha-responsavel', 'Ana QA');
+    await set('pastilha-observacao', 'Arestas esgotadas');
     await set('pastilha-medir', 'medir');
     await run(`(() => {
         document.querySelector('#pastilha-arestas input').value = '30';
@@ -169,10 +173,126 @@ export async function testarInterfacePastilhas({ run, call, click, set, text, wa
         linha.querySelector('input').value = '10';
         linha.querySelector('select').value = 'desgaste';
     })()`);
+    const reposicao = await run(`DB.adicionarMovimento({ ferramenta_id: ${id}, tipo: 'entrada', quantidade: 1, responsavel: 'QA' })`);
     await click('#pastilha-salvar');
-    await waitFor('!modalPastilha.open && !salvandoPastilha', 'fim de vida da cadeia reutilizada');
+    await waitFor('/Inventário atualizado/.test(document.getElementById("pastilha-atualizacao").textContent) && !salvandoPastilha', 'revisão atualizada sem fechar o formulário');
+    assert.equal(await run('document.getElementById("pastilha-responsavel").value'), 'Ana QA');
+    assert.equal(await run('document.getElementById("pastilha-observacao").value'), 'Arestas esgotadas');
+    assert.deepEqual(await run('[...document.querySelectorAll("#pastilha-arestas input")].map(input => input.valueAsNumber)'), [30, 10]);
+    assert.equal(await devolucao(ultimoReuso.id, 'desgaste'), undefined);
+    assert.equal(await run(`DB.listarMovimentos(1).then(ms => ms[0].id)`), reposicao);
+
+    // A gravação é concluída, mas a interface perde a confirmação e a primeira leitura de recuperação.
+    await run(`(() => {
+        const adicionar = DB.adicionarMovimento;
+        const ler = DB.lerInventario;
+        DB.adicionarMovimento = async (...args) => {
+            await adicionar(...args);
+            DB.adicionarMovimento = adicionar;
+            DB.lerInventario = async () => {
+                DB.lerInventario = ler;
+                throw new Error('Falha simulada ao consultar a devolução');
+            };
+            throw new Error('Confirmação da gravação interrompida');
+        };
+    })()`);
+    const saldoAntes = await saldo();
+    await click('#pastilha-salvar');
+    await waitFor('modalPastilha.open && !salvandoPastilha && /Tente novamente/.test(document.getElementById("pastilha-erro").textContent)', 'confirmação perdida após gravação');
+    const registrada = await devolucao(ultimoReuso.id, 'desgaste');
+    assert.equal(registrada.observacoes, 'Arestas esgotadas');
+    assert.equal(await saldo(), saldoAntes);
+    const antesDaRepeticao = await run('DB.lerInventario(true)');
+    await click('#pastilha-salvar');
+    await waitFor('!modalPastilha.open && !salvandoPastilha', 'repetição reconhece devolução já gravada');
+    assert.match(await text('#toast-container'), /Esta devolução já estava registrada/);
+    assert.deepEqual(await run('DB.lerInventario(true)'), antesDaRepeticao);
+
+    const legado = await run(`DB.listarFerramentas().then(fs => fs.find(f => f.codigo === 'INS-001'))`);
+    const retiradaLegada = await run(`DB.adicionarMovimento({ ferramenta_id: ${legado.id}, tipo: 'saida', quantidade: 2, responsavel: 'QA' })`);
+    await navegar('emuso');
+    await click(`[data-saida-id="${retiradaLegada}"]`);
+    await set('pastilha-condicao', 'quebrada');
+    await click('#pastilha-motivos input[value="Quebrou"]');
+    await set('pastilha-responsavel', 'Ana QA');
+    await set('pastilha-quantidade', '2');
+    await run(`(async () => {
+        await DB.adicionarMovimento({ ferramenta_id: ${legado.id}, tipo: 'entrada', saida_id: ${retiradaLegada},
+            quantidade: 1, responsavel: 'Outro encarregado', observacoes: 'Lascou', referencia: 'P-QA-DEVOLUCAO-PARCIAL',
+            controle_pastilha: { unidade: 'un', condicao: 'quebrada' } });
+        const canal = new BroadcastChannel('yamaguchi-inventario');
+        canal.postMessage({ restaurado: false });
+        canal.close();
+    })()`);
+    await waitFor('/1 un em aberto/.test(document.getElementById("pastilha-retirada").textContent)', 'pendência atualizada por alteração concorrente');
+    assert.deepEqual(await run(`(() => {
+        const quantidade = document.getElementById('pastilha-quantidade');
+        return [quantidade.valueAsNumber, quantidade.validity.rangeOverflow, document.querySelector('#pastilha-motivos input:checked').value];
+    })()`), [2, true, 'Quebrou']);
+    const antesDoExcesso = await run('DB.lerInventario(true)');
+    await click('#pastilha-salvar');
+    assert.deepEqual(await run('DB.lerInventario(true)'), antesDoExcesso);
+    await set('pastilha-quantidade', '1');
+    await click('#pastilha-salvar');
+    await waitFor('!modalPastilha.open && !salvandoPastilha', 'retirada legada encerrada como quebra');
+    assert.equal((await devolucao(retiradaLegada, 'quebrada')).observacoes, 'Quebrou');
+    assert.equal(await run(`DB.obterFerramenta(${legado.id}).then(f => f.qtd_atual)`), legado.qtd_atual - 2);
+
+    const retiradaEncerrada = await run(`DB.adicionarMovimento({ ferramenta_id: ${legado.id}, tipo: 'saida', quantidade: 1,
+        responsavel: 'QA', controle_pastilha: { unidade: 'un', origem: 'sem_historico' } })`);
+    await navegar('emuso');
+    await click(`[data-saida-id="${retiradaEncerrada}"]`);
+    await set('pastilha-condicao', 'quebrada');
+    await set('pastilha-observacao', 'Avaria conferida no posto');
+    await run(`DB.adicionarMovimento({ ferramenta_id: ${legado.id}, tipo: 'entrada', saida_id: ${retiradaEncerrada},
+        quantidade: 1, responsavel: 'Outro encarregado', referencia: 'P-QA-DEVOLUCAO-TOTAL',
+        controle_pastilha: { unidade: 'un', condicao: 'desgaste' } })`);
+    const antesDeTentarEncerrada = await run('DB.lerInventario(true)');
+    await click('#pastilha-salvar');
+    await waitFor('modalPastilha.open && !salvandoPastilha && document.getElementById("pastilha-salvar").disabled', 'retirada encerrada impede novo lançamento');
+    assert.match(await text('#pastilha-retirada'), /0 un em aberto/);
+    assert.equal(await run('document.getElementById("pastilha-observacao").value'), 'Avaria conferida no posto');
+    assert.deepEqual(await run('DB.lerInventario(true)'), antesDeTentarEncerrada);
+    await click('#pastilha-cancelar');
     assert.equal(await saldo(), 3);
     assert.equal(await run('DB.listarMovimentos().then(ms => calcularSaidasAbertas(ms).length)'), 0);
+
+    await navegar('relatorios');
+    const antesDosRelatorios = await run('DB.lerInventario(true)');
+    await set('rel-natureza', 'devolucao', 'change');
+    await set('rel-busca', 'torno de precisao #2');
+    for (const [condicao, total] of [['quebrada', 1], ['desgaste', 1], ['reutilizavel', 2]]) {
+        await set('rel-condicao', condicao, 'change');
+        assert.match(await text('#rel-count'), new RegExp(`^${total} registro`));
+        assert.deepEqual(await run('[...document.querySelectorAll("#rel-tbody tr")].map(linha => linha.cells[6].textContent)'),
+            Array(total).fill('Torno de precisão #2'));
+    }
+    await set('rel-condicao', 'quebrada', 'change');
+    const soQuebra = (await baixarCSV()).trimEnd().split('\r\n');
+    assert.equal(soQuebra.length, 2);
+    assert.ok(soQuebra[1].endsWith(';"Quebrada ou lascada";"1";"0";"Lascou · Durante o acabamento; aresta ""B"""'));
+    await set('rel-condicao', '', 'change');
+    const csv = await baixarCSV();
+    assert.equal(csv.charCodeAt(0), 0xFEFF);
+    const [cabecalho, ...linhas] = csv.trimEnd().split('\r\n');
+    assert.deepEqual(cabecalho.split(';').slice(8), ['Condição da pastilha', 'Quantidade devolvida', 'Crédito no estoque', 'Motivo da devolução']);
+    const campos = linhas.map(linha => [...linha.matchAll(/"((?:[^"]|"")*)"/g)].map(([, valor]) => valor.replaceAll('""', '"')));
+    assert.equal(campos.length, 4);
+    assert.ok(campos.every(linha => linha.length === 12 && linha[3] === 'Devolução' && linha[6] === 'Torno de precisão #2'));
+    assert.deepEqual(campos.map(linha => linha.slice(8)).sort(), [
+        ['Fim de vida por desgaste', '1', '0', 'Arestas esgotadas'],
+        ['Quebrada ou lascada', '1', '0', 'Lascou · Durante o acabamento; aresta "B"'],
+        ['Reutilizável', '1', '1', ''],
+        ['Reutilizável', '1', '1', ''],
+    ]);
+    await set('rel-natureza', 'retirada', 'change');
+    assert.match(await text('#rel-count'), /^3 registros/);
+    await set('rel-condicao', 'quebrada', 'change');
+    assert.match(await text('#rel-count'), /^0 registros/);
+    await click('#btn-limpar-filtros');
+    assert.deepEqual(await run('[...document.querySelectorAll("#rel-filtros input, #rel-filtros select")].map(el => el.value)'), Array(6).fill(''));
+    assert.deepEqual(await run('DB.lerInventario(true)'), antesDosRelatorios);
+
     await navegar('bi');
     assert.deepEqual(await run(`['ponta', 'vida', 'taxas'].map(tipo => {
         const chart = Chart.getChart(document.querySelector('#bi-pastilhas-' + tipo + ' canvas'));
@@ -180,5 +300,8 @@ export async function testarInterfacePastilhas({ run, call, click, set, text, wa
         return chart.data.datasets.map(d => d.data[indice]);
     })`), [[20], [60], [50, 50]]);
     console.log('PASS interface de Pastilhas: cadastro, teclado a 320 px, parcial, revisão, erro recuperável, etiqueta estável e retirada legada');
+    console.log('PASS busca da ferramenta, atalho de devolução, filtros por máquina e etiqueta e motivos rápidos sem crédito de estoque');
+    console.log('PASS revisão no formulário, redução e encerramento concorrentes da pendência, repetição sem duplicação');
+    console.log('PASS filtros do histórico, máquina vinculada e CSV com condição, quantidade, crédito e motivo por coluna');
     console.log('PASS cadeia completa da interface ao Analytics: 20 peças/ponta, 60 peças/pastilha, 50% quebra e 50% desgaste');
 }

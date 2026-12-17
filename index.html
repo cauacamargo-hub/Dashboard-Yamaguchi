@@ -225,6 +225,7 @@
             </select>
           </div>
           <div class="toolbar-right">
+            <button class="btn btn-outline" id="btn-solicitar-item" type="button">Solicitar item faltante</button>
             <button class="btn btn-primary" id="btn-nova-ferramenta">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
               Nova Ferramenta
@@ -241,6 +242,13 @@
         </div>
         <nav class="pagination" id="fer-paginacao" aria-label="Páginas de ferramentas" hidden></nav>
       </div>
+      <section class="panel" aria-labelledby="solicitacoes-title">
+        <div class="panel-header"><h2 class="panel-title" id="solicitacoes-title" tabindex="-1">Solicitações de compra</h2></div>
+        <div class="panel-body">
+          <p class="form-hint" id="solicitacoes-vazio">Nenhuma solicitação de item faltante registrada.</p>
+          <ul id="solicitacoes-lista"></ul>
+        </div>
+      </section>
     </div>
 
     <!-- ===== PÁGINA: EM USO ===== -->
@@ -254,6 +262,13 @@
           <div style="display:flex;gap:8px;align-items:center">
             <span style="font-size:12px;color:var(--text-muted)" id="emuso-count">0 saídas abertas</span>
             <span class="badge badge-danger" id="emuso-badge-atrasado" style="display:none">0 atrasadas</span>
+          </div>
+        </div>
+        <div class="panel-header">
+          <div class="form-group w-full">
+            <label class="form-label" for="emuso-busca">Buscar retirada em aberto</label>
+            <input class="form-control" id="emuso-busca" type="search" autocomplete="off" placeholder="Código, nome, máquina ou etiqueta"/>
+            <p class="form-hint" id="emuso-busca-status" role="status"></p>
           </div>
         </div>
         <div class="panel-body no-pad table-scroll" tabindex="0" role="region" aria-labelledby="emuso-title">
@@ -271,6 +286,7 @@
         <div class="panel painel-registro-movimento">
           <div class="panel-header"><h2 class="panel-title" id="mov-form-title"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>Registrar Movimento</h2></div>
           <div class="panel-body">
+            <button class="btn btn-outline mb-16" id="mov-localizar-retirada" type="button">Localizar retirada para devolver</button>
             <form id="form-movimento" autocomplete="off">
               <!-- Tipo -->
               <fieldset class="mov-tipos mb-16">
@@ -284,6 +300,12 @@
                   </label>
                 </div>
               </fieldset>
+              <div class="form-group mb-16">
+                <label class="form-label" for="mov-busca">Buscar ferramenta</label>
+                <input class="form-control" id="mov-busca" type="search" aria-controls="mov-ferramenta" placeholder="Código ou nome"/>
+                <p class="form-hint" id="mov-busca-status" role="status"></p>
+                <button class="btn btn-outline btn-sm" id="mov-solicitar-item" type="button" hidden>Solicitar item faltante</button>
+              </div>
               <!-- Ferramenta -->
               <div class="form-group mb-16">
                 <label class="form-label" for="mov-ferramenta">Ferramenta <span class="form-required" aria-hidden="true">*</span></label>
@@ -353,24 +375,38 @@
       <h2 class="sr-only" id="rel-historico-title">Histórico de movimentações</h2>
       <div class="panel mb-24">
         <div class="panel-header">
-          <div class="toolbar" style="width:100%;flex-wrap:wrap;gap:10px">
-            <div class="search-box" style="flex:1;min-width:180px">
+          <div class="toolbar w-full" id="rel-filtros">
+            <div class="search-box">
               <svg aria-hidden="true" class="search-box-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input class="form-control" id="rel-busca" aria-label="Buscar no histórico" placeholder="Buscar ferramenta, responsável..." style="padding-left:36px"/>
+              <input class="form-control" id="rel-busca" type="search" aria-label="Buscar no histórico" placeholder="Ferramenta, responsável ou máquina"/>
             </div>
-            <select class="form-control" id="rel-tipo" aria-label="Tipo de movimento" style="min-width:130px">
+            <select class="form-control" id="rel-tipo" aria-label="Tipo de movimento">
               <option value="">Entrada + Saída</option>
               <option value="entrada">Entradas</option>
               <option value="saida">Saídas</option>
             </select>
-            <input class="form-control" type="date" id="rel-data-ini" aria-label="Data inicial" title="Data inicial" style="min-width:140px"/>
-            <input class="form-control" type="date" id="rel-data-fim" aria-label="Data final" title="Data final" style="min-width:140px"/>
+            <select class="form-control" id="rel-natureza" aria-label="Natureza do movimento">
+              <option value="">Todas as naturezas</option>
+              <option value="retirada">Retiradas</option>
+              <option value="reposicao">Reposições</option>
+              <option value="devolucao">Devoluções</option>
+              <option value="ajuste">Ajustes de saldo</option>
+              <option value="sem_natureza">Sem natureza registrada</option>
+            </select>
+            <select class="form-control" id="rel-condicao" aria-label="Condição da pastilha">
+              <option value="">Todas as condições</option>
+              <option value="reutilizavel">Reutilizável</option>
+              <option value="desgaste">Fim de vida por desgaste</option>
+              <option value="quebrada">Quebrada ou lascada</option>
+            </select>
+            <input class="form-control" type="date" id="rel-data-ini" aria-label="Data inicial" title="Data inicial"/>
+            <input class="form-control" type="date" id="rel-data-fim" aria-label="Data final" title="Data final"/>
             <button class="btn btn-ghost btn-sm" id="btn-limpar-filtros">Limpar</button>
           </div>
         </div>
         <div class="panel-header" style="border-top:none;padding-top:0;flex-wrap:wrap;gap:10px">
           <span style="font-size:12px;color:var(--text-muted)" id="rel-count" role="status" aria-atomic="true">0 registros</span>
-          <div style="display:flex;gap:8px;margin-left:auto">
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-left:auto">
             <button class="btn btn-outline btn-sm" id="btn-exportar-csv">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               Exportar CSV
@@ -379,12 +415,17 @@
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               Backup JSON
             </button>
+            <button class="btn btn-outline btn-sm" type="button" id="btn-verificar-json" aria-describedby="rel-backup-verificado">
+              Verificar backup JSON
+            </button>
+            <input type="file" id="input-verificar-json" accept=".json,application/json" hidden/>
             <button class="btn btn-ghost btn-sm" id="btn-importar-json">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 5 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              Importar
+              Selecionar backup JSON
             </button>
-            <input type="file" id="input-importar" accept=".json" style="display:none"/>
+            <input type="file" id="input-importar" accept=".json,application/json" hidden/>
           </div>
+          <p class="form-hint w-full" id="rel-backup-verificado" role="status">Carregando última verificação do backup JSON…</p>
         </div>
         <div class="panel-body no-pad table-scroll" tabindex="0" role="region" aria-labelledby="rel-historico-title">
           <table class="data-table" aria-labelledby="rel-historico-title">
@@ -663,6 +704,7 @@
     <div class="modal-header"><h2 class="modal-title" id="pastilha-titulo">Devolver pastilha</h2></div>
     <div class="modal-body">
       <p class="form-hint mb-16" id="pastilha-retirada"></p>
+      <p class="form-hint" id="pastilha-atualizacao" role="status" tabindex="-1" hidden></p>
       <div class="form-group mb-16">
         <label class="form-label" for="pastilha-condicao">Condição da pastilha</label>
         <select class="form-control" id="pastilha-condicao" required autofocus>
@@ -681,6 +723,14 @@
         <input class="form-control" id="pastilha-responsavel" maxlength="100" required/>
       </div>
       <p class="form-hint mb-16" id="pastilha-dica-etiqueta" hidden></p>
+      <fieldset class="form-group mb-16" id="pastilha-motivos" hidden disabled>
+        <legend class="form-label">Motivo da avaria</legend>
+        <div class="opcoes-motivo">
+          <label><input type="radio" name="pastilha-motivo" value="Lascou"/> Lascou</label>
+          <label><input type="radio" name="pastilha-motivo" value="Quebrou"/> Quebrou</label>
+          <label><input type="radio" name="pastilha-motivo" value=""/> Outro motivo</label>
+        </div>
+      </fieldset>
       <div class="form-group mb-16">
         <label class="form-label" for="pastilha-observacao" id="pastilha-observacao-label">Observação</label>
         <textarea class="form-control" id="pastilha-observacao" rows="2" maxlength="500"></textarea>
@@ -713,6 +763,56 @@
     <div class="modal-footer">
       <button type="button" class="btn btn-ghost" id="pastilha-cancelar">Cancelar</button>
       <button type="submit" class="btn btn-primary" id="pastilha-salvar">Registrar devolução</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="modal-overlay" id="modal-item-faltante" aria-labelledby="item-faltante-titulo">
+  <form class="modal" id="form-item-faltante" autocomplete="off">
+    <div class="modal-header"><h2 class="modal-title" id="item-faltante-titulo">Solicitar item faltante</h2></div>
+    <div class="modal-body form-grid">
+      <div class="form-group">
+        <label class="form-label" for="pedido-item">Descrição ou código</label>
+        <input class="form-control" id="pedido-item" maxlength="200" required autofocus/>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="pedido-quantidade">Quantidade solicitada</label>
+        <input class="form-control" id="pedido-quantidade" type="number" min="1" max="999999" step="1" value="1" required/>
+      </div>
+      <p class="form-hint" id="pedido-contexto">Informe a máquina ou selecione uma prioridade.</p>
+      <div class="form-group">
+        <label class="form-label" for="pedido-maquina">Máquina</label>
+        <input class="form-control" id="pedido-maquina" maxlength="100" aria-describedby="pedido-contexto"/>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="pedido-prioridade">Prioridade</label>
+        <select class="form-control" id="pedido-prioridade" aria-describedby="pedido-contexto">
+          <option value="">Selecione…</option>
+          <option value="normal">Normal</option>
+          <option value="urgente">Urgente</option>
+        </select>
+      </div>
+      <p id="pedido-erro" role="alert"></p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" id="pedido-cancelar" type="button">Cancelar</button>
+      <button class="btn btn-primary" id="pedido-salvar" type="submit">Registrar solicitação</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="modal-overlay" id="modal-vincular-item" aria-labelledby="vincular-item-titulo">
+  <form class="modal" id="form-vincular-item">
+    <div class="modal-header"><h2 class="modal-title" id="vincular-item-titulo">Vincular ferramenta à solicitação</h2></div>
+    <div class="modal-body">
+      <p class="form-hint mb-16" id="vincular-item-descricao"></p>
+      <label class="form-label" for="vincular-item-ferramenta">Ferramenta cadastrada</label>
+      <select class="form-control" id="vincular-item-ferramenta" required autofocus></select>
+      <p id="vincular-item-erro" role="alert"></p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" id="vincular-item-cancelar" type="button">Cancelar</button>
+      <button class="btn btn-primary" id="vincular-item-salvar" type="submit">Confirmar vínculo</button>
     </div>
   </form>
 </dialog>
@@ -752,8 +852,8 @@
         <input class="form-control" id="confirm-quantidade-valor" type="number" min="1" step="1"/>
       </div>
       <button type="button" class="btn btn-ghost" id="confirm-backup" hidden>Baixar backup atual</button>
-      <button type="button" class="btn btn-ghost" id="confirm-verificar" hidden>Conferir arquivo salvo</button>
-      <input type="file" id="confirm-backup-verificado" accept=".json" hidden/>
+      <button type="button" class="btn btn-ghost" id="confirm-verificar" hidden>Selecionar cópia de segurança</button>
+      <input type="file" id="confirm-backup-verificado" accept=".json,application/json" hidden/>
       <p id="confirm-backup-status" role="status" hidden></p>
       <button class="btn btn-ghost" id="confirm-cancel" autofocus>Cancelar</button>
       <button class="btn btn-danger" id="confirm-btn">Confirmar</button>
@@ -806,6 +906,7 @@
 <script src="assets/js/acesso.js"></script>
 <script src="assets/js/app.js"></script>
 <script src="assets/js/dashboard.js"></script>
+<script src="assets/js/solicitacoes.js"></script>
 <script src="assets/js/ferramentas.js"></script>
 <script src="assets/js/movimentos.js"></script>
 <script src="assets/js/relatorios.js"></script>

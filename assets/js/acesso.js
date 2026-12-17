@@ -274,7 +274,8 @@ const TelaAcesso = (() => {
     }
 
     function fecharAcoes() {
-        for (const id of ['modal-confirm', 'modal-input-texto', 'overlay-ferramenta', 'modal-pastilha', 'modal-solicitacao-compra']) {
+        for (const id of ['modal-confirm', 'modal-input-texto', 'overlay-ferramenta', 'modal-pastilha', 'modal-solicitacao-compra',
+            'modal-item-faltante', 'modal-vincular-item']) {
             if (el(id).open) el(id).close();
         }
     }
@@ -288,6 +289,7 @@ const TelaAcesso = (() => {
         if (el('acesso-admin').open) el('acesso-admin').close();
         el('acesso-admin-form').reset();
         el('form-movimento').reset();
+        el('emuso-busca').value = '';
         el('form-ferramenta').reset();
         el('toast-container').replaceChildren();
         for (const aviso of el('avisos-painel').querySelectorAll('[data-toast-erro], [data-toast-status]')) aviso.textContent = '';
@@ -326,6 +328,9 @@ const TelaAcesso = (() => {
         const ativo = Acesso.podeGravar();
         el('btn-importar-json').hidden = !ativo;
         el('btn-nova-ferramenta').disabled = !ativo;
+        el('btn-solicitar-item').disabled = !ativo;
+        el('mov-solicitar-item').disabled = !ativo;
+        for (const botao of document.querySelectorAll('[data-grava-solicitacao]')) botao.disabled = !ativo;
         el('form-movimento').inert = !ativo;
         exibirDemonstracao(inventarioVazio);
         for (const botao of document.querySelectorAll('[data-acao-ferramenta]')) botao.disabled = !ativo;
