@@ -15,6 +15,8 @@ const DB_NAME = 'YamaguchiDB';
 const DB_VERSION = 6;
 const CHAVE_REVISAO = 'revisaoInventario';
 const CHAVE_BACKUP_VERIFICADO = 'ultimoBackupVerificado';
+const CHAVE_BACKUP_AUTOMATICO = 'backupAutomatico';
+const CHAVE_COPIA_LOCAL = 'copiaLocalBackup';
 const CHAVE_SOLICITACOES = 'solicitacoesCompra';
 const VERSAO_BACKUP = '1.1';
 const VERSAO_BACKUP_PASTILHA = '1.2';
@@ -109,10 +111,10 @@ function abrirBanco() {
 // ============================================================
 
 /** Resolve após o commit e propaga a causa de um aborto. */
-async function executarTransacao(stores, modo, executar) {
+async function executarTransacao(stores, modo, executar, opcoes) {
     const db = await abrirBanco();
     return new Promise((resolve, reject) => {
-        const tx = db.transaction(stores, modo);
+        const tx = db.transaction(stores, modo, opcoes);
         let obterResultado;
         let falha;
         tx.oncomplete = () => {
@@ -160,7 +162,7 @@ function gravarInventario(stores, operacao, revisaoEsperada,
             operacao(tx, resultado, executar);
             config.put(atual + 1, CHAVE_REVISAO);
         });
-    });
+    }, { durability: 'strict' });
 }
 
 /** Retorna todas as ferramentas cadastradas. */
@@ -764,6 +766,59 @@ function registrarBackupVerificado(nome, exportadoEm) {
     });
 }
 
+function lerEstadoBackupAutomatico() {
+    return executarTransacao('configuracoes', 'readonly', (tx, resultado) => {
+        const config = tx.objectStore('configuracoes');
+        const revisao = config.get(CHAVE_REVISAO);
+        const estado = config.get(CHAVE_BACKUP_AUTOMATICO);
+        resultado(() => ({ ...estado.result, revisao: revisao.result ?? 0 }));
+    });
+}
+
+function atualizarBackupAutomatico(alterar) {
+    return executarTransacao('configuracoes', 'readwrite', (tx, resultado, executar) => {
+        const config = tx.objectStore('configuracoes');
+        const pedido = config.get(CHAVE_BACKUP_AUTOMATICO);
+        pedido.onsuccess = () => executar(() => {
+            const estado = pedido.result ?? {};
+            if (alterar(estado, config)) config.put(estado, CHAVE_BACKUP_AUTOMATICO);
+        });
+    }, { durability: 'strict' });
+}
+
+function guardarCopiaLocalBackup(copia, texto) {
+    return atualizarBackupAutomatico((estado, config) => {
+        // Uma leitura anterior de outra aba nunca substitui uma cópia mais nova.
+        if (estado.local && estado.local.revisao >= copia.revisao) return false;
+        config.put({ ...copia, texto }, CHAVE_COPIA_LOCAL);
+        estado.local = copia;
+        return true;
+    });
+}
+
+function lerCopiaLocalBackup() {
+    return executarTransacao('configuracoes', 'readonly', (tx, resultado) => {
+        const pedido = tx.objectStore('configuracoes').get(CHAVE_COPIA_LOCAL);
+        resultado(() => pedido.result);
+    });
+}
+
+function definirPastaBackup(pasta, nomePai) {
+    return atualizarBackupAutomatico(estado => {
+        estado.destino = pasta ? { pasta, nomePai, id: crypto.randomUUID() } : null;
+        delete estado.ultimo;
+        return true;
+    });
+}
+
+function confirmarBackupNaPasta(destinoId, ultimo) {
+    return atualizarBackupAutomatico(estado => {
+        if (estado.destino?.id !== destinoId || estado.ultimo?.revisao > ultimo.revisao) return false;
+        estado.ultimo = ultimo;
+        return true;
+    });
+}
+
 async function prepararRestauracao() {
     const inventario = await lerInventario(true, true);
     return { revisao: inventario.revisao, backup: montarBackup(inventario) };
@@ -1034,6 +1089,11 @@ window.DB = {
     exportarDados,
     obterUltimoBackupVerificado,
     registrarBackupVerificado,
+    lerEstadoBackupAutomatico,
+    guardarCopiaLocalBackup,
+    lerCopiaLocalBackup,
+    definirPastaBackup,
+    confirmarBackupNaPasta,
     validarBackup,
     prepararRestauracao,
     importarDados,

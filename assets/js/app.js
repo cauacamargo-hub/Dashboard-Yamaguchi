@@ -159,6 +159,7 @@ let versaoIndicadores = 0;
 async function atualizarInventarioVisivel() {
     const sessao = Acesso.sessao();
     if (sessao?.papel !== 'encarregado') return;
+    BackupAutomatico.agendar();
     const versao = ++versaoIndicadores;
     await recarregarPagina();
     if (App.paginaAtual === 'dashboard' || sessao !== Acesso.sessao()) return;
@@ -760,6 +761,7 @@ async function inicializar() {
             demonstracao.disabled = false;
         }
     });
+    BackupAutomatico.iniciar();
     await TelaAcesso.iniciar();
 }
 

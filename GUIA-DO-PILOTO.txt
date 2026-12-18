@@ -64,7 +64,7 @@ YAMAGUCHI DASHBOARD — GUIA RÁPIDO DO PILOTO
    [ ] Atualize a pasta inteira. No modo PWA, publique o pacote completo no
        mesmo endereço e abra com o servidor acessível. Feche todas as abas
        e janelas instaladas do painel e reabra no mesmo perfil. Preserve
-       os dados do site. Esta entrega usa cache 1.17 e IndexedDB v6.
+       os dados do site. Esta entrega usa cache 1.31 e IndexedDB v6.
    [ ] Faça uma recarga sem rede no posto de teste. Confira que pode entrar
        como Encarregado e abrir Em Uso e Analytics → Desempenho de pastilhas.
        Compare saldos, pendências e referências com a anotação anterior.
@@ -75,24 +75,33 @@ YAMAGUCHI DASHBOARD — GUIA RÁPIDO DO PILOTO
        até reconciliar o saldo, a retirada e a referência.
 
 5. Backup e restauração
+   [ ] Em Relatórios → Backup automático, escolha um local fora da pasta do
+       painel, do perfil e de Downloads. O painel cria Yamaguchi Backups.
+       Confirme o primeiro arquivo e autorize a pasta novamente se solicitado.
+   [ ] Após uma interrupção, confira se aparece Possíveis resíduos de gravação.
+       Essa lista indica JSONs vazios e temporários .crswap. Para restaurar,
+       escolha um JSON completo e confira em Verificar backup JSON.
+   [ ] Após o último lançamento, use Salvar na pasta agora e confira a
+       confirmação. Se a pasta automática estiver indisponível, use Backup JSON
+       e salve na pasta dedicada. Mantenha uma cópia verificada fora do posto.
    [ ] Ao fim do turno e antes de atualizar ou trocar navegador, perfil ou
-       pasta, use Relatórios → Backup JSON. Confira o download e guarde a
-       cópia fora do posto. O CSV é para consulta. A recuperação usa JSON.
-   [ ] O painel lê JSON 1.0, 1.1 e 1.2. Ele exporta 1.2 quando há dados do
-       controle de Pastilhas e 1.1 nas demais bases.
+       pasta, use Relatórios → Verificar backup JSON para conferir o arquivo
+       salvo. O CSV é para consulta. A recuperação usa JSON.
+   [ ] O painel lê JSON 1.0 a 1.3. Ele exporta 1.3 com solicitações de compra,
+       1.2 com dados de Pastilhas e 1.1 nas demais bases.
    [ ] Para recuperar, entre como Encarregado ativo no destino e escolha
-       Relatórios → Importar. Confira nome, data e contagens do arquivo.
+       Relatórios → Selecionar backup JSON. Confira nome, data e contagens.
        Se o destino já tiver dados, clique em Baixar backup atual e depois
-       Conferir arquivo salvo. Selecione a salvaguarda recém-baixada. Se a
+       Selecionar cópia de segurança. Selecione a salvaguarda recém-baixada. Se a
        base tiver mudado, baixe e confira uma nova salvaguarda.
    [ ] Confirme a substituição apenas após a conferência. Reabra o painel e
        valide saldo, histórico, pendências e etiquetas. A restauração troca
-       o estoque e o histórico do destino. Senhas, código de recuperação e
+       o estoque, o histórico e as solicitações do destino. Senhas, código de recuperação e
        prazo permanecem na instalação.
 
    Para voltar ao pacote anterior, use o backup anterior à atualização em
-   outro perfil. Guarde o backup 1.2 para recuperar os lançamentos mais
-   recentes em uma instalação compatível.
+   outro perfil. Guarde também o backup atual para recuperar os lançamentos
+   mais recentes em uma instalação compatível.
 
 6. Vencimento e renovação
    O primeiro acesso do encarregado inicia 30 dias, salvo se o administrador já

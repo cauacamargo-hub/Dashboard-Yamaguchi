@@ -22,6 +22,12 @@ const _rel = {
 };
 
 async function lerBackupJSON(arquivo) {
+    if (/\.crswap$/i.test(arquivo.name ?? '')) {
+        throw new Error('O arquivo .crswap é temporário. Selecione um backup JSON completo.');
+    }
+    if (arquivo.size === 0) {
+        throw new Error('O arquivo JSON está vazio. Selecione um backup completo.');
+    }
     let texto;
     try {
         texto = await arquivo.text();
@@ -49,6 +55,7 @@ window.Relatorios = {
 
     /** Carrega e inicializa a tela de relatórios */
     async carregar() {
+        BackupAutomatico.agendar();
         const vigente = iniciarCarregamento('relatorios');
         const versaoVerificacao = _rel.versaoVerificacao;
         const exportar = document.getElementById('btn-exportar-csv');

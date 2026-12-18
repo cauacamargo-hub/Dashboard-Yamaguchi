@@ -151,6 +151,10 @@
   </div>
 
   <div class="page-content">
+    <div class="backup-aviso mb-16" id="backup-aviso" hidden>
+      <span id="backup-aviso-texto" role="status"></span>
+      <button type="button" class="btn btn-outline btn-sm" id="backup-abrir">Abrir Relatórios</button>
+    </div>
 
     <!-- ===== PÁGINA: DASHBOARD ===== -->
     <div class="page active" id="page-dashboard">
@@ -372,6 +376,26 @@
 
     <!-- ===== PÁGINA: RELATÓRIOS ===== -->
     <div class="page" id="page-relatorios">
+      <section class="panel mb-24" aria-labelledby="backup-titulo">
+        <div class="panel-header">
+          <h2 class="panel-title" id="backup-titulo">Backup automático</h2>
+        </div>
+        <div class="panel-body">
+          <p class="form-hint mb-16" id="backup-orientacao" hidden>Escolha onde criar a subpasta Yamaguchi Backups. Use um local fora da pasta do aplicativo e do perfil do navegador.</p>
+          <p class="form-hint mb-16" id="backup-status" role="status" aria-atomic="true">Conferindo as cópias de segurança…</p>
+          <details class="mb-16" id="backup-residuos" hidden>
+            <summary id="backup-residuos-resumo">Possíveis resíduos de gravação</summary>
+            <ul id="backup-residuos-lista"></ul>
+          </details>
+          <div class="toolbar">
+            <button type="button" class="btn btn-outline btn-sm" id="backup-escolher" hidden>Escolher local da pasta</button>
+            <button type="button" class="btn btn-outline btn-sm" id="backup-autorizar" hidden>Autorizar pasta novamente</button>
+            <button type="button" class="btn btn-primary btn-sm" id="backup-agora" hidden>Salvar na pasta agora</button>
+            <button type="button" class="btn btn-outline btn-sm" id="backup-baixar-local" hidden>Baixar cópia local</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="backup-desvincular" hidden>Desvincular pasta</button>
+          </div>
+        </div>
+      </section>
       <h2 class="sr-only" id="rel-historico-title">Histórico de movimentações</h2>
       <div class="panel mb-24">
         <div class="panel-header">
@@ -906,6 +930,7 @@
 <script src="assets/js/chart.umd.min.js"></script>
 <script src="assets/js/db.js"></script>
 <script src="assets/js/acesso.js"></script>
+<script src="assets/js/backup-automatico.js"></script>
 <script src="assets/js/app.js"></script>
 <script src="assets/js/dashboard.js"></script>
 <script src="assets/js/solicitacoes.js"></script>

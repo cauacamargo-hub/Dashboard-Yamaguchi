@@ -391,6 +391,7 @@ const TelaAcesso = (() => {
             }
             el('acesso-entrada').hidden = true;
             delete document.body.dataset.painelBloqueado;
+            BackupAutomatico.agendar(0);
             aplicarControles(resumo);
             const abrirRestauracao = restaurarAposLogin && Acesso.podeGravar();
             if (abrirRestauracao) restaurarAposLogin = false;

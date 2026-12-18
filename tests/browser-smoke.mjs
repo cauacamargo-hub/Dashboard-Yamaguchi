@@ -544,7 +544,150 @@ try {
         return conteudo;
     }
 
-    if (process.argv.includes('--solicitacao-only')) {
+    if (process.argv.includes('--backup-automatico-only')) {
+        const host = `http://127.0.0.1:${server.address().port}/`;
+        await navigate(host, 9);
+        await click('[data-page=relatorios]');
+        await waitFor('DB.lerEstadoBackupAutomatico().then(e => e.local?.revisao === e.revisao && e.revisao > 0)', 'cópia automática da base');
+        await run(`window.showDirectoryPicker = undefined; BackupAutomatico.agendar(0)`);
+        await waitFor('document.querySelector("#backup-status").textContent.includes("indisponível")', 'fallback sem seletor');
+        await click('#backup-baixar-local');
+        const exportado = await until(async () => (await readdir(downloads)).find(n =>
+            n.startsWith('yamaguchi_copia_local_') && n.endsWith('.json')), 'download local concluído');
+        assert.equal(JSON.parse(await readFile(join(downloads, exportado), 'utf8')).ferramentas.length, 9);
+
+        // Substitui apenas o seletor nativo. Handles, IndexedDB e streams são reais no OPFS de teste.
+        await run(`window.showDirectoryPicker = () => navigator.storage.getDirectory(); BackupAutomatico.agendar(0)`);
+        await waitFor('!document.querySelector("#backup-escolher").hidden', 'seletor habilitado');
+        await click('#backup-escolher');
+        await waitFor('DB.lerEstadoBackupAutomatico().then(e => e.ultimo?.revisao === e.revisao)', 'primeiro arquivo na pasta');
+        const primeiro = await run('DB.lerEstadoBackupAutomatico().then(e => e.ultimo)');
+        assert.match(primeiro.nome, /^yamaguchi_auto_.*\.json$/);
+        await run(`(async () => {
+            const { destino, ultimo } = await DB.lerEstadoBackupAutomatico();
+            const { pasta } = destino;
+            await pasta.getFileHandle('zero.JSON', { create: true });
+            const temporario = await pasta.getFileHandle('interrompido.json.2.crswap', { create: true });
+            const fluxo = await temporario.createWritable();
+            await fluxo.write('Temporário de teste');
+            await fluxo.close();
+            await pasta.getDirectoryHandle('subpasta.json', { create: true });
+            const atual = await (await pasta.getFileHandle(ultimo.nome)).getFile();
+            const outra = await (await pasta.getFileHandle('copia-avulsa.json', { create: true })).createWritable();
+            await outra.write(atual);
+            await outra.close();
+            BackupAutomatico.agendar(0);
+        })()`);
+        await waitFor('document.querySelector("#backup-residuos-lista").children.length === 2', 'classificação de JSON vazio e temporário numerado');
+        assert.deepEqual(await run(`Array.from(document.querySelector('#backup-residuos-lista').children, item => item.textContent)`),
+            ['Temporário .crswap · interrompido.json.2.crswap', 'JSON vazio · zero.JSON']);
+        assert.deepEqual(await run(`(async () => {
+            const { destino, ultimo } = await DB.lerEstadoBackupAutomatico();
+            const valido = await (await destino.pasta.getFileHandle(ultimo.nome)).getFile();
+            return Promise.all([
+                lerBackupJSON(new File([], 'zero.JSON')).catch(erro => erro.message),
+                lerBackupJSON(new File([valido], 'interrompido.json.crswap')).catch(erro => erro.message)
+            ]);
+        })()`), [
+            'O arquivo JSON está vazio. Selecione um backup completo.',
+            'O arquivo .crswap é temporário. Selecione um backup JSON completo.',
+        ]);
+
+        const saldoAnterior = await run(`(async () => {
+            const ferramenta = (await DB.listarFerramentas()).find(f => f.codigo === 'FRE-001');
+            await DB.adicionarMovimento({ ferramenta_id: ferramenta.id, tipo: 'entrada', quantidade: 2,
+                responsavel: 'QA', referencia: 'QA-BACKUP' }, { ferramentaOriginal: ferramenta });
+            await DB.adicionarSolicitacaoCompra({ item: 'Item QA', quantidade: 3, maquina: 'CNC', prioridade: 'normal' });
+            BackupAutomatico.agendar(0);
+            return ferramenta.qtd_atual;
+        })()`);
+        await waitFor('DB.lerEstadoBackupAutomatico().then(e => e.local?.revisao === e.revisao && e.ultimo.revisao < e.revisao)', 'pendência externa após o movimento');
+        await waitFor('document.querySelector("#backup-status").textContent.includes("pendente")', 'status de revisão pendente');
+
+        await run(`window.permissaoOriginal = FileSystemHandle.prototype.queryPermission;
+            FileSystemHandle.prototype.queryPermission = async () => 'prompt';
+            BackupAutomatico.agendar(0)`);
+        await waitFor('!document.querySelector("#backup-autorizar").hidden', 'permissão perdida');
+        assert.deepEqual(await run('DB.lerEstadoBackupAutomatico().then(e => e.ultimo)'), primeiro);
+        await run(`FileSystemHandle.prototype.queryPermission = window.permissaoOriginal;
+            window.fecharOriginal = FileSystemWritableFileStream.prototype.close;
+            FileSystemWritableFileStream.prototype.close = async () => { throw new DOMException('Interrupção QA', 'AbortError'); };
+            BackupAutomatico.agendar(0)`);
+        await waitFor('!document.querySelector("#backup-agora").hidden', 'tentativa após recuperar a permissão');
+        await click('#backup-agora');
+        await waitFor('document.querySelector("#backup-status").textContent.includes("Não foi possível confirmar")', 'falha antes de concluir o arquivo');
+        assert.deepEqual(await run('DB.lerEstadoBackupAutomatico().then(e => e.ultimo)'), primeiro);
+        await run('FileSystemWritableFileStream.prototype.close = window.fecharOriginal');
+
+        await click('#backup-agora');
+        await waitFor('DB.lerEstadoBackupAutomatico().then(e => e.ultimo?.revisao === e.revisao)', 'publicação após falha');
+        const { dados, texto: jsonAutomatico, nome: nomeAutomatico } = await run(`(async () => {
+            const { destino, ultimo } = await DB.lerEstadoBackupAutomatico();
+            const arquivo = await (await destino.pasta.getFileHandle(ultimo.nome)).getFile();
+            return { dados: await lerBackupJSON(arquivo), texto: await arquivo.text(), nome: ultimo.nome };
+        })()`);
+        assert.equal(dados.versao, '1.3');
+        assert.equal(dados.movimentos[0].referencia, 'QA-BACKUP');
+        assert.equal(dados.ferramentas.find(f => f.codigo === 'FRE-001').qtd_atual, saldoAnterior + 2);
+        assert.equal(dados.solicitacoes[0].item, 'Item QA');
+
+        await recarregarComLogin();
+        await click('[data-page=relatorios]');
+        await waitFor('document.querySelector("#backup-status").textContent.includes("Último arquivo automático confirmado")', 'pasta e status após reabrir');
+        const estadoReaberto = await run(`DB.lerEstadoBackupAutomatico().then(({ destino, ultimo, revisao }) => ({
+            pasta: destino.pasta.name, ultimo, revisao
+        }))`);
+        assert.equal(estadoReaberto.pasta, 'Yamaguchi Backups');
+        assert.equal(estadoReaberto.ultimo.revisao, estadoReaberto.revisao);
+
+        await call('Page.navigate', { url: host + 'qa-fixture' });
+        const abaTurno = await (await fetch(endpoint + '/json/new?' + host, { method: 'PUT' })).json();
+        const turno = await connect(abaTurno);
+        clients.push(turno);
+        await entrarComoEncarregado(turno.evaluate);
+        await turno.evaluate(`DB.listarFerramentas().then(fs => DB.adicionarMovimento({
+            ferramenta_id: fs.find(f => f.codigo === 'FRE-001').id, tipo: 'entrada',
+            quantidade: 1, responsavel: 'QA', referencia: 'QA-FECHAMENTO'
+        }))`);
+        const fechamento = await call('Target.closeTarget', { targetId: abaTurno.id });
+        assert.equal(fechamento.success, true);
+        await navigate(host, 9);
+        await waitFor('DB.lerCopiaLocalBackup().then(c => JSON.parse(c.texto).movimentos.some(m => m.referencia === "QA-FECHAMENTO"))',
+            'revisão recuperada após fechar a última aba do painel');
+        await click('[data-page=relatorios]');
+        await waitFor('!document.querySelector("#backup-desvincular").hidden', 'pasta ainda configurada');
+        await click('#backup-desvincular');
+        await waitFor('DB.lerEstadoBackupAutomatico().then(e => e.destino === null)', 'pasta desvinculada');
+        await waitFor('document.getElementById("backup-residuos").hidden', 'lista de resíduos oculta após desvincular');
+        assert.equal(await run(`navigator.storage.getDirectory().then(r => r.getDirectoryHandle('Yamaguchi Backups'))
+            .then(p => p.getFileHandle(${JSON.stringify(primeiro.nome)})).then(a => a.getFile()).then(a => a.size)`), primeiro.tamanho);
+        assert.deepEqual(await run(`(async () => {
+            const pasta = await (await navigator.storage.getDirectory()).getDirectoryHandle('Yamaguchi Backups');
+            const ler = async nome => (await (await pasta.getFileHandle(nome)).getFile()).text();
+            return [await ler('zero.JSON'), await ler('interrompido.json.2.crswap'),
+                (await ler('copia-avulsa.json')) === (await ler(${JSON.stringify(primeiro.nome)}))];
+        })()`), ['', 'Temporário de teste', true]);
+
+        await call('Network.enable');
+        await call('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+        await navigate(page, 0);
+        await click('[data-page=relatorios]');
+        await waitFor('!document.querySelector("#btn-exportar-csv").disabled', 'relatórios do destino offline');
+        await run(`(() => {
+            const transferencia = new DataTransfer();
+            transferencia.items.add(new File([${JSON.stringify(jsonAutomatico)}], ${JSON.stringify(nomeAutomatico)}, { type: 'application/json' }));
+            const input = document.getElementById('input-importar');
+            input.files = transferencia.files;
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await waitFor('document.querySelector("#confirm-btn").closest("dialog").open', 'confirmação do JSON automático');
+        await click('#confirm-btn');
+        await waitFor('DB.lerInventario().then(d => d.ferramentas.length === 9)', 'restauração automática no destino offline');
+        assert.deepEqual(await run('DB.lerInventario(false, true)'), {
+            ferramentas: dados.ferramentas, movimentos: dados.movimentos, solicitacoes: dados.solicitacoes,
+        });
+        console.log('PASS backup automático: fallback, permissão, falha na escrita, fechamento, retomada, desvínculo e restauração offline');
+    } else if (process.argv.includes('--solicitacao-only')) {
         await call('Network.enable');
         await call('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
         await navigate(page, 0);
@@ -641,22 +784,24 @@ try {
             const anterior = await run('DB.lerInventario()');
             pwaRelease = 'pastilha-current';
             await run('navigator.serviceWorker.getRegistration().then(r => r.update()).then(() => true)');
-            await waitFor('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)', 'PWA 1.29 aguarda fechar abas');
+            await waitFor('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)', 'PWA 1.31 aguarda fechar abas');
             assert.equal(await run('abrirBanco().then(db => db.version)'), 5);
             await call('Page.navigate', { url: host + 'qa-fixture' });
-            await waitFor(`caches.keys().then(ks => ks.includes('yamaguchi:${escopo}:1.29') && !ks.includes('yamaguchi:${escopo}:1.14'))`,
-                'PWA 1.29 ativa e cache antigo removido');
+            await waitFor(`caches.keys().then(ks => ks.includes('yamaguchi:${escopo}:1.31') && !ks.includes('yamaguchi:${escopo}:1.14'))`,
+                'PWA 1.31 ativa e cache antigo removido');
             await call('Network.enable');
             await call('Network.emulateNetworkConditions', {
                 offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0,
             });
             await navigate(escopo + '?rede=offline', 9);
+            await waitFor('DB.lerCopiaLocalBackup().then(c => JSON.parse(c.texto).movimentos.some(m => m.referencia === "BASELINE-PWA"))',
+                'backup automático da base migrada com a PWA offline');
             assert.equal(await run('abrirBanco().then(db => db.version)'), 6);
             assert.deepEqual(await run('DB.lerInventario()'), anterior);
             const critico = anterior.ferramentas.find(f => f.qtd_atual <= f.qtd_minima);
             await conferirEntregaCompra(`.alerta-estoque button[aria-label="Gerar solicitação para ${critico.codigo}"]`, critico.codigo, critico.nome, 12);
             assert.deepEqual(await run('DB.lerInventario()'), anterior);
-            console.log('PASS pacote real PWA 1.14 → 1.29: espera, ativação, migração v5 → v6 e recarga offline sem alteração da base');
+            console.log('PASS pacote real PWA 1.14 → 1.31: espera, ativação, migração v5 → v6 e backup offline da base');
         }
         if (arquivoOffline) {
             await call('Network.enable');
@@ -825,7 +970,7 @@ try {
     } else if (!process.argv.includes('--operational-only')) {
         await testarAcessibilidade();
     }
-    if (!process.argv.some(arg => ['--solicitacao-only', '--pilot-only', '--accessibility-only', '--industrial-only', '--pastilha-only', '--pastilha-ui-only', '--pastilha-offline-only', '--pastilha-pwa-offline-only', '--pastilha-bi-only'].includes(arg))) {
+    if (!process.argv.some(arg => ['--backup-automatico-only', '--solicitacao-only', '--pilot-only', '--accessibility-only', '--industrial-only', '--pastilha-only', '--pastilha-ui-only', '--pastilha-offline-only', '--pastilha-pwa-offline-only', '--pastilha-bi-only'].includes(arg))) {
         await navigate(page, 9);
         assert.equal(await run('DB.lerInventario().then(d => d.movimentos.length)'), 0);
         assert.equal(await run('DB.listarFerramentas().then(f => f.find(f => f.codigo === "INS-001").qtd_atual)'), 24);

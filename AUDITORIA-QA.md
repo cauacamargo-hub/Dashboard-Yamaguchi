@@ -214,3 +214,49 @@ Para repetir, use uma instalação de teste do Playwright com Firefox disponíve
 node tests/piloto-offline.mjs 'C:/caminho/para/node_modules/playwright-core'
 node tests/piloto-offline.mjs 'C:/caminho/para/node_modules/playwright-core' 'C:/caminho/para/Opera/opera.exe'
 ```
+
+## Backup automático e pasta dedicada
+
+### Pontos da implementação
+
+| Arquivo | Ponto de revisão |
+| --- | --- |
+| `assets/js/db.js` | `gravarInventario` mantém autorização e revisão no commit da operação e solicita durabilidade estrita. Depois de `registrarBackupVerificado`, as funções novas usam o store `configuracoes` do IndexedDB v6 para guardar o JSON local, seu estado e a referência à pasta. Metadados e JSON da cópia local são confirmados juntos. A revisão só avança no backup se o snapshot for mais recente. |
+| `assets/js/backup-automatico.js` | O agendador lê a revisão atual e obtém o snapshot consistente por `DB.prepararRestauracao`. Valida o JSON com o validador existente antes de substituir a cópia local. No destino autorizado, Web Locks serializa a configuração e as gravações entre abas da origem. Cada arquivo ganha nome próprio. O painel confirma a revisão após fechar o fluxo e reler o conteúdo integral. Depois confere a pasta em modo somente leitura e lista JSONs de zero bytes e temporários `.crswap`. A escrita externa ocorre fora da transação IndexedDB do inventário. |
+| `assets/js/acesso.js`, `app.js`, `relatorios.js` | Disparam conferência na entrada, após atualização do inventário e ao abrir Relatórios. A verificação e a restauração recusam JSONs vazios e temporários `.crswap` com mensagens específicas. |
+| `index.html`, `assets/css/style.css` | Aviso no início do conteúdo do painel. Seção Backup automático no início de Relatórios, com pasta, revisões local e externa, pendência e ações. |
+| `sw.js` | Inclui a inspeção de resíduos no cache offline 1.31 e usa a atualização por fechamento das abas da versão anterior. |
+| `tests/browser-smoke.mjs` | Cenário dedicado ao backup automático e verificação da cópia local da base migrada na PWA offline. |
+
+O JSON automático usa o mesmo construtor do JSON manual. A restauração continua a aceitar as versões 1.0 a 1.3. Senha, código de recuperação, prazo, caches e autorização da pasta são dados da instalação e ficam fora do JSON. A durabilidade estrita é uma indicação ao navegador sobre o commit. O código de visibilidade apenas adianta uma tentativa. [Durabilidade IndexedDB](https://developer.mozilla.org/en-US/docs/Web/API/IDBTransaction/durability) · [Mudança de visibilidade](https://developer.mozilla.org/en-US/docs/Web/API/Document/visibilitychange_event)
+
+### Ensaios em perfil e pasta descartáveis
+
+```powershell
+node tests/browser-smoke.mjs 'C:/Program Files/Google/Chrome/Application/chrome.exe' --backup-automatico-only
+node tests/browser-smoke.mjs 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' --pastilha-pwa-offline-only
+node tests/backup-recovery.mjs 'C:/Program Files/Google/Chrome/Application/chrome.exe' 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' 1.3
+node tests/backup-native.mjs 'C:/Program Files/Google/Chrome/Application/chrome.exe' '<pasta pai para os artefatos descartáveis>'
+node tests/backup-native.mjs 'C:/Program Files/Google/Chrome/Application/chrome.exe' --interromper
+```
+
+O teste de backup automático substitui a caixa de diálogo nativa por um diretório privado de teste do navegador. Usa IndexedDB, handles e gravação de arquivos reais no perfil descartável e injeta falhas de permissão e de fechamento do fluxo. A qualificação abaixo usa uma pasta externa real no equipamento do posto.
+
+Nesta entrega, o teste de backup automático passou no Chrome 159 e no Edge 159, incluindo o fechamento da última aba e a restauração offline, pela interface, do JSON automático. O Edge também passou na migração e recarga da PWA 1.30 e na regressão industrial da salvaguarda e das operações concorrentes. O ensaio em perfis separados passou com Chrome como origem e Edge como destino, preservando o CSV, as solicitações, as etiquetas e as pendências.
+
+O roteiro `backup-native.mjs` cria dois perfis descartáveis e indica a pasta de seleção no terminal. Após a seleção humana, confere o JSON no sistema de arquivos real, pausa a segunda escrita antes do fechamento do fluxo e encerra somente o processo de origem criado pelo ensaio. Após reabrir o perfil, confere que o painel identifica os resíduos pelo nome e preserva os dois JSONs válidos e os resíduos. Depois restaura a cópia confirmada pela interface, em um perfil vazio com rede desativada. Use `--restaurar` após o caminho de um JSON fictício para executar apenas a última etapa.
+
+Em 17/12/2026, o Chrome 159.0.8154.107 produziu um JSON 1.3 por seleção nativa de uma pasta real em perfil descartável. A primeira seleção apontou para uma pasta existente na Área de Trabalho. Apenas o JSON fictício recém-gerado foi movido para a área de ensaio. O novo perfil restaurou esse arquivo offline pela interface e confirmou, após recarga, as mesmas 9 ferramentas, 1 movimentação e 1 solicitação. Um ensaio com `--interromper` encerrou o processo antes de fechar o fluxo no diretório privado do navegador. Após reabrir, a revisão 2 estava idêntica e a revisão 3 seguia no inventário e na cópia local.
+
+**Interrupção na pasta externa aprovada em 17/12/2026.** Em outro perfil descartável do Chrome 159.0.8154.107, o seletor nativo autorizou a pasta de ensaio na Área de Trabalho, fora do perfil e da aplicação. A revisão 3 foi gravada e relida na pasta real. O processo de teste foi encerrado durante a gravação da revisão 4, após a escrita e antes de fechar o fluxo. O JSON da revisão 3 permaneceu idêntico byte a byte. A revisão 4 deixou um JSON de 0 bytes e um temporário `.crswap` de 3.164 bytes na pasta de ensaio. Em um segundo perfil descartável com a rede desativada, a interface restaurou o JSON da revisão 3 e confirmou após recarga as mesmas 9 ferramentas, 1 movimentação e 1 solicitação. SHA-256 do JSON confirmado `38451b378cb0dd9a1e402186566a397ba9fa42203f9d281375fb5933283c6121`. A queda de energia e o desempenho com a base do posto permanecem no roteiro de qualificação.
+
+**Detecção de resíduos no cache 1.31.** O teste em um perfil descartável do Chrome encerrou o processo entre a escrita e o fechamento do fluxo no diretório privado do navegador. Após reabrir, a interface identificou o JSON vazio e o `.crswap` gerados pela interrupção. A revisão 2 permaneceu idêntica e a revisão 3 continuou no inventário e na cópia local. A regressão também conferiu uma variante numerada do temporário, preservou duas cópias válidas, recusou os dois tipos de resíduos como fonte de restauração e restaurou o backup válido sem rede. A atualização da PWA para 1.31 e a recarga offline passaram no Edge.
+
+| Cenário | Procedimento e critério de aceite |
+| --- | --- |
+| Operação normal e janela de cópia | Em perfil descartável, crie a pasta selecionando o local pai pela interface. Registre retirada, devolução parcial, reposição, ajuste e pedido de compra. Com a aba visível, confira as revisões local e externa e a pendência durante o intervalo. Use Salvar na pasta agora. Verifique o arquivo pela interface e compare IDs, referências, saldo, histórico, solicitações, etiquetas e pendências com a base. |
+| Fechamento abrupto e energia | Em máquina de teste ou VM, marque referências fictícias e interrompa o processo do navegador durante um lançamento, logo após a confirmação e durante a escrita do JSON externo, em execuções separadas. Para simular queda de energia, desligue a VM sem encerrar o sistema convidado. Após reabrir, uma operação deve estar completa ou ausente, com saldo e histórico coerentes. Procure a referência antes de repetir. Uma revisão confirmada no inventário mas ausente no arquivo deve ser detectada como pendente e publicada após a retomada. Verifique também que o arquivo externo anterior continua restaurável. |
+| Permissão, pasta e falha da unidade | Cancele o seletor, reabra após fechar todas as abas, revogue acesso nas configurações do navegador e teste a reautorização. Teste destino removível desconectado, pasta renomeada e destino de teste sem espaço. A cópia local deve continuar ou apresentar falha explícita. Uma escrita abortada não deve atualizar o último arquivo confirmado. Confira o fluxo assistido sem seletor em `file://` no navegador usado pelo posto. |
+| Duas abas e restauração concorrente | Faça lançamentos em duas abas do mesmo perfil e origem. Acione gravação imediata nas duas e verifique que só uma confirma a mesma revisão. Troque ou desvincule a pasta e confirme que arquivos antigos permanecem intactos. Deixe aberta a restauração em uma aba, altere o inventário em outra e confirme que o diálogo exige uma salvaguarda da nova revisão. |
+| Perda do perfil e erro operacional | Em outro perfil offline, restaure o JSON automático mais recente e repita com um arquivo anterior a uma operação propositalmente equivocada. Compare as contagens e dados com os pontos de referência. Valide também a importação legada 1.0 a 1.2, CSV e JSON manual. Entre como Administrador e como Encarregado vencido para verificar as restrições existentes e o acesso aos relatórios no modo de consulta. |
+| Desempenho e recarga offline | Use uma cópia representativa do maior inventário do posto. Registre uma série de operações, navegue entre as telas durante o backup e capture tarefas longas com o painel Performance nas ferramentas do navegador. A leitura do banco e a E/S em pasta são assíncronas. A serialização e a validação do JSON completo usam a thread da página e o espaço de armazenamento cresce com o histórico. Registre o tempo medido, a presença de travamentos e o espaço livre antes de liberar o posto. Teste também o pacote PWA 1.31 sem rede. |

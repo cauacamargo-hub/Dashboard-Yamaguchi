@@ -474,6 +474,11 @@ body {
 .form-control.error { border-color: var(--danger); }
 
 .form-hint  { font-size: 11px; color: var(--text-muted); }
+.backup-aviso:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.backup-aviso { padding: 12px; border: 1px solid var(--warning); border-radius: 8px; background: var(--surface); }
+#backup-status { white-space: pre-line; overflow-wrap: anywhere; }
+#backup-residuos { overflow-wrap: anywhere; }
+#backup-residuos-lista { padding-inline-start: 24px; }
 .form-error { font-size: 11px; color: var(--danger); display: none; }
 .form-error.show { display: block; }
 

@@ -33,7 +33,7 @@ O piloto é aplicado pelo código local. O acesso ao computador e ao perfil do n
 ## Checklist de entrega no posto
 
 1. **Antes da troca.** Pause os lançamentos. Confirme a pasta ou o endereço da PWA, o navegador e o perfil em uso. Em **Relatórios → Backup JSON**, salve uma cópia fora do perfil, de preferência fora do posto. Use **Verificar backup JSON** para conferir o arquivo salvo. Registre os saldos dos itens a conferir, as retiradas em aberto, as etiquetas reutilizáveis em estoque e os últimos movimentos.
-2. **Atualize o pacote inteiro.** Em modo arquivo, substitua a pasta da aplicação mantendo juntos `index.html`, `assets/`, `manifest.json` e `sw.js`. Confira se o mesmo perfil e caminho reabrem a base esperada. Em modo PWA, publique todos os arquivos no mesmo endereço, abra o painel com o servidor acessível, feche as abas e janelas instaladas do painel e reabra no mesmo perfil. Esta entrega usa cache PWA **1.29** e IndexedDB **v6**. Preserve os dados do site.
+2. **Atualize o pacote inteiro.** Em modo arquivo, substitua a pasta da aplicação mantendo juntos `index.html`, `assets/`, `manifest.json` e `sw.js`. Confira se o mesmo perfil e caminho reabrem a base esperada. Em modo PWA, publique todos os arquivos no mesmo endereço, abra o painel com o servidor acessível, feche as abas e janelas instaladas do painel e reabra no mesmo perfil. Esta entrega usa cache PWA **1.31** e IndexedDB **v6**. Preserve os dados do site.
 3. **Confirme a recarga offline.** Depois de o pacote carregar, desative a rede no posto de teste e reabra o painel. Confira login de **Encarregado**, o fluxo de **Devolver pastilha** e **Analytics → Desempenho de pastilhas**. Compare os saldos, as pendências, os movimentos recentes e as etiquetas reutilizáveis com os registros da etapa 1.
 4. **Restaure se precisar recuperar a base.** Entre como **Encarregado** ativo no destino e abra **Relatórios → Selecionar backup JSON**. Confira nome, data e contagens do JSON recebido. Se o destino já tiver dados, use **Baixar backup atual** e depois **Selecionar cópia de segurança** para selecionar a salvaguarda que acabou de baixar. Confirme a substituição, reabra o painel e refaça a conferência. Se o inventário do destino mudar durante o processo, gere e confira outra salvaguarda. O JSON substitui o estoque, o histórico e as solicitações de compra do destino. Senhas, código de recuperação e prazos são da instalação.
 5. **Confira o físico com o encarregado.** Conte as pastilhas utilizáveis e confronte com **Ferramentas**. Confira as retiradas em **Em Uso** e faça a correspondência de cada etiqueta física reutilizável com a opção em **Movimentos**. Separe quebradas e esgotadas do estoque utilizável. Se houver divergência, pause os lançamentos da ferramenta até conciliar saldos, pendências e etiquetas. Ao fim do turno, salve outra cópia JSON fora do posto.
@@ -58,6 +58,33 @@ DashboardYamaguchi/
     ├── fonts/               ← Inter
     └── img/                 ← Logo e ícones
 ```
+
+---
+
+## Backup automático no posto
+
+1. Entre como **Encarregado** e abra **Relatórios → Backup automático → Escolher local da pasta**. Selecione uma pasta pai em uma unidade confiável, fora de Downloads, do aplicativo e do perfil do navegador. O painel cria **Yamaguchi Backups** dentro dela. Se possível, use uma unidade diferente da que armazena o perfil.
+2. Confira a pasta indicada e o primeiro arquivo confirmado na tela. O nome inclui a data e a hora em UTC, a revisão e um identificador único. Ao reabrir o painel, use **Autorizar pasta novamente** se o navegador pedir. **Desvincular pasta** encerra novas gravações nesse destino e preserva os arquivos existentes.
+3. Durante o turno, acompanhe o aviso de falha e a revisão pendente em **Relatórios**. Ao encerrar o turno, use **Salvar na pasta agora** e confira a confirmação. Para conferir um arquivo de forma independente, use **Verificar backup JSON**. Se a gravação direta estiver indisponível, use **Backup JSON**, salve na pasta dedicada e confira o arquivo. **Baixar cópia local** exporta o último ponto guardado no navegador e pode corresponder a uma revisão anterior à base atual.
+4. Ao fim do turno, mantenha uma cópia verificada fora do posto. Uma rotina externa que copie a pasta para destino versionado e restrito ajuda a recuperar os dados se o posto ou a unidade falhar. Em um destino removível, reconecte a unidade antes de usar o painel e confira uma gravação após reconectar.
+5. Revise a pasta semanalmente. Como política inicial, preserve a última cópia verificada de cada um dos últimos 14 dias com operação, a última de cada um dos últimos três meses e as salvaguardas anteriores a restaurações ou atualizações. Confirme que a cópia externa abre e restaura antes de arquivar ou excluir arquivos mais antigos. O painel não faz exclusão automática.
+
+### Gatilhos e limites de recuperação
+
+| Situação | Cobertura e limite |
+| --- | --- |
+| Queda de energia ou fechamento abrupto | O registro operacional usa uma transação de durabilidade estrita onde o navegador suporta esse modo. Ao reabrir, confira a referência em Relatórios antes de repetir o movimento. A cópia no perfil é atualizada após o commit, agrupando alterações por cerca de 5 segundos. Uma interrupção antes da cópia na pasta pode deixar o arquivo externo em revisão anterior. |
+| Perfil danificado, limpo ou substituído | A base e a cópia local dependem do mesmo IndexedDB. Recupere o último JSON confirmado na pasta ou fora do posto. Configure a instalação no perfil de destino e selecione novamente a pasta. |
+| Unidade cheia, desconectada ou sem autorização | O painel mantém a cópia do perfil e informa a pendência ou falha. O último arquivo confirmado permanece como referência. Depois de corrigir o acesso, use **Salvar na pasta agora**. Falhas durante a criação podem deixar arquivos incompletos na pasta. |
+| Importação ou operação equivocada | Arquivos datados permitem escolher um ponto anterior já confirmado. A restauração sobre uma base com dados continua a exigir a salvaguarda existente, conferida e vinculada à revisão atual. |
+
+A sessão de Encarregado, inclusive no modo de consulta, tenta atualizar a cópia ao entrar, após alterações, a cada 30 segundos e ao mudar a visibilidade da página. A pasta recebe a primeira cópia assim que estiver disponível. Com alterações, o intervalo normal entre arquivos é de pelo menos 5 minutos. Com a sessão ativa, visível, a unidade acessível e sem erros, o objetivo é gravar a revisão pendente até a próxima conferência de 30 segundos depois desse intervalo. **Salvar na pasta agora** antecipa a gravação de uma revisão pendente. Abas suspensas, navegador fechado e interrupção da energia deixam esses prazos sem garantia.
+
+Após uma interrupção, abra **Relatórios → Backup automático → Possíveis resíduos de gravação** se houver aviso. A conferência identifica por nome os JSONs de zero bytes e os temporários `.crswap` na pasta autorizada, inclusive variantes numeradas. A inspeção é somente leitura. A verificação e a restauração recusam esses arquivos com uma mensagem específica. Para recuperar, escolha um JSON completo e confira o conteúdo em **Verificar backup JSON**.
+
+Em uma abertura compatível, a pasta é escolhida por clique usando File System Access. O painel guarda a autorização como referência de pasta no IndexedDB e verifica se o navegador ainda permite escrever. O navegador controla se a permissão sobrevive ao fechamento das abas. Verifique a disponibilidade no posto, em especial com `file://` e políticas corporativas. Se o modo arquivo não oferecer o recurso, teste localhost ou HTTPS no navegador do posto e migre a base com um JSON conferido, pois a origem de armazenamento muda. Sem suporte, o painel usa o IndexedDB e o fluxo de download assistido. [Seletor de pasta](https://developer.mozilla.org/en-US/docs/Web/API/Window/showDirectoryPicker) · [Permissões no Chrome](https://developer.chrome.com/blog/persistent-permissions-for-the-file-system-access-api)
+
+Consulte o [roteiro de validação do backup automático](AUDITORIA-QA.md#backup-automático-e-pasta-dedicada).
 
 ---
 
@@ -180,7 +207,7 @@ Use versões atuais de Chrome, Edge ou Firefox, com IndexedDB, Web Crypto e diá
 ## Autor e Versão
 
 - **Desenvolvimento**: Cauã Victor Camargo · Quadscore
-- **Cache PWA desta entrega** · 1.29
+- **Cache PWA desta entrega** · 1.31
 - **Empresa**: Yamaguchi
 - **Data**: Junho 2026
 

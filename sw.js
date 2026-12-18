@@ -3,7 +3,7 @@
  * Uma versão nova aguarda o fechamento das abas da versão anterior.
  */
 const CACHE_PREFIX = `yamaguchi:${self.registration.scope}:`;
-const CACHE_VERSION = CACHE_PREFIX + '1.29';
+const CACHE_VERSION = CACHE_PREFIX + '1.31';
 
 // Lista de todos os assets a serem cacheados na instalação
 const ASSETS_TO_CACHE = [
@@ -15,6 +15,7 @@ const ASSETS_TO_CACHE = [
     './assets/fonts/inter-UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa1ZL7.woff2',
     './assets/js/chart.umd.min.js',
     './assets/js/db.js',
+    './assets/js/backup-automatico.js',
     './assets/js/app.js',
     './assets/js/acesso.js',
     './assets/js/dashboard.js',
