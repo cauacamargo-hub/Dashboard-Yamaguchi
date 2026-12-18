@@ -282,6 +282,7 @@ const textoSolicitacaoCompra = document.getElementById('solicitacao-compra-texto
 const statusSolicitacaoCompra = document.getElementById('solicitacao-compra-status');
 const quantidadeSolicitacaoCompra = document.getElementById('solicitacao-compra-quantidade');
 const unidadeSolicitacaoCompra = document.getElementById('solicitacao-compra-unidade');
+const fornecedorSolicitacaoCompra = document.getElementById('solicitacao-compra-fornecedor');
 const edicaoSolicitacaoCompra = document.getElementById('solicitacao-compra-edicao');
 let solicitacaoEmLeitura = false;
 let origemSolicitacaoCompra;
@@ -295,6 +296,8 @@ function atualizarTextoSolicitacaoCompra() {
     const quantidade = valida ? valueAsNumber : '______';
     const linhas = [...linhasSolicitacaoCompra];
     linhas.splice(2, 0, `Quantidade solicitada: ${quantidade}${unidade ? ` ${unidade}` : ''}`);
+    const fornecedor = fornecedorSolicitacaoCompra.value.trim();
+    if (fornecedor) linhas.push(`Fornecedor: ${fornecedor}`);
     textoSolicitacaoCompra.textContent = linhas.join('\n');
     return !preenchida || valida;
 }
@@ -307,11 +310,12 @@ function conferirQuantidadeSolicitada() {
     return false;
 }
 
-function exibirSolicitacaoCompra(linhas, botao, unidade) {
+function exibirSolicitacaoCompra(linhas, botao, unidade, fornecedor = '') {
     if (solicitacaoCompra.open) return;
     linhasSolicitacaoCompra = linhas;
     edicaoSolicitacaoCompra.hidden = unidade === undefined;
     quantidadeSolicitacaoCompra.value = '';
+    fornecedorSolicitacaoCompra.value = fornecedor;
     unidadeSolicitacaoCompra.textContent = unidade ?? '';
     if (edicaoSolicitacaoCompra.hidden) textoSolicitacaoCompra.textContent = linhas.join('\n');
     else atualizarTextoSolicitacaoCompra();
@@ -357,10 +361,7 @@ async function abrirSolicitacaoCompra(alerta, botao) {
 
         const unidade = texto(item.unidade);
         const linhas = [`Código: ${codigo}`, `Nome: ${nome}`];
-        const fornecedor = texto(item.fornecedor);
-        if (fornecedor) linhas.push(`Fornecedor cadastrado: ${fornecedor}`);
-
-        exibirSolicitacaoCompra(linhas, botao, unidade);
+        exibirSolicitacaoCompra(linhas, botao, unidade, texto(item.fornecedor));
     } catch (erro) {
         if (telaAtiva()) mostrarErroGranular(erro, 'solicitação de compra');
     } finally {
@@ -368,7 +369,7 @@ async function abrirSolicitacaoCompra(alerta, botao) {
     }
 }
 
-quantidadeSolicitacaoCompra.addEventListener('input', () => {
+edicaoSolicitacaoCompra.addEventListener('input', () => {
     if (!solicitacaoCompra.open || edicaoSolicitacaoCompra.hidden) return;
     statusSolicitacaoCompra.textContent = '';
     atualizarTextoSolicitacaoCompra();
@@ -405,6 +406,7 @@ solicitacaoCompra.addEventListener('close', () => {
     textoSolicitacaoCompra.textContent = '';
     statusSolicitacaoCompra.textContent = '';
     quantidadeSolicitacaoCompra.value = '';
+    fornecedorSolicitacaoCompra.value = '';
     unidadeSolicitacaoCompra.textContent = '';
     linhasSolicitacaoCompra = null;
     if (Acesso.sessao()?.papel === 'encarregado') {
