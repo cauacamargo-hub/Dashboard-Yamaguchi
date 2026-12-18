@@ -492,13 +492,17 @@ try {
         await run('new Promise(resolve => chrome.settingsPrivate.setDefaultZoom(1, resolve))');
     }
 
-    async function conferirEntregaCompra(botao, codigo, nome, quantidade) {
+    async function conferirEntregaCompra(botao, codigo, nome, quantidade, { fornecedor = '', edicao } = {}) {
         const dialogo = 'document.getElementById("modal-solicitacao-compra")';
         await call('Page.bringToFront');
         await click(botao);
         await waitFor(`${dialogo}.open`, 'solicitação aberta');
         const campo = 'document.getElementById("solicitacao-compra-quantidade")';
         assert.deepEqual(await run(`({ valor: ${campo}.value, obrigatorio: ${campo}.required })`), { valor: '', obrigatorio: false });
+        const campoFornecedor = 'document.getElementById("solicitacao-compra-fornecedor")';
+        assert.deepEqual(await run(`({ valor: ${campoFornecedor}.value, obrigatorio: ${campoFornecedor}.required })`),
+            { valor: fornecedor, obrigatorio: false });
+        if (edicao !== undefined) await set('solicitacao-compra-fornecedor', edicao);
         if (quantidade !== undefined) {
             for (const invalida of ['0', '-1', '1.5']) {
                 await set('solicitacao-compra-quantidade', invalida);
@@ -510,6 +514,9 @@ try {
         }
         const conteudo = await text('#solicitacao-compra-texto');
         assert.ok(conteudo.startsWith(`Código: ${codigo}\nNome: ${nome}\nQuantidade solicitada: ${quantidade ?? '______'} `));
+        const fornecedorFinal = (edicao ?? fornecedor).trim();
+        assert.deepEqual(conteudo.split('\n').filter(linha => linha.startsWith('Fornecedor')),
+            fornecedorFinal ? [`Fornecedor: ${fornecedorFinal}`] : []);
         assert.equal(await run(`(() => {
             const corpo = document.getElementById('solicitacao-compra-texto');
             return corpo.scrollWidth <= corpo.clientWidth;
@@ -527,7 +534,7 @@ try {
         await waitFor('getSelection().toString().includes("Formulário de Solicitação de Compra")', 'seleção para cópia manual');
         assert.ok((await run('getSelection().toString()')).includes(conteudo));
         await run('delete navigator.clipboard');
-        await run('window.imprimirOriginal = window.print; window.print = () => { window.imprimirAcionado = true; }');
+        await run('window.imprimirOriginal = window.print; window.imprimirAcionado = false; window.print = () => { window.imprimirAcionado = true; }');
         await click('#solicitacao-compra-imprimir');
         assert.equal(await run('window.imprimirAcionado'), true);
         await run('window.print = window.imprimirOriginal');
@@ -540,6 +547,7 @@ try {
         await call('Emulation.setEmulatedMedia', { media: '' });
         await escape();
         await waitFor(`!${dialogo}.open && !document.getElementById("solicitacao-compra-texto").textContent`, 'fechamento e limpeza');
+        assert.equal(await run(`${campoFornecedor}.value`), '');
         assert.equal(await run(`document.activeElement === document.querySelector(${JSON.stringify(botao)})`), true);
         return conteudo;
     }
@@ -698,9 +706,11 @@ try {
             const casos = [[0, 0], [0, 3], [1, 2], [2, 2], [3, 2]];
             const ids = [];
             for (const [i, [qtd_atual, qtd_minima]] of casos.entries()) {
-                ids.push(await DB.adicionarFerramenta({ ...DEMO_FERRAMENTAS[2],
+                const cadastro = { ...DEMO_FERRAMENTAS[2],
                     codigo: '000' + i, nome: i === 0 ? ${JSON.stringify(nome)} : 'Ferramenta ' + i,
-                    fornecedor: i === 0 ? '' : 'Fornecedor de teste', qtd_atual, qtd_minima }));
+                    fornecedor: ['', 'Fornecedor de teste', '', '   '][i] ?? '', qtd_atual, qtd_minima };
+                if (i === 2) delete cadastro.fornecedor;
+                ids.push(await DB.adicionarFerramenta(cadastro));
             }
             await Dashboard.carregar();
             return ids;
@@ -714,7 +724,13 @@ try {
             `Código: 0000\nNome: ${nome}\nQuantidade solicitada: ______ un`);
         assert.equal(await conferirEntregaCompra(botao('0000'), '0000', nome, 12),
             `Código: 0000\nNome: ${nome}\nQuantidade solicitada: 12 un`);
-        await conferirEntregaCompra(botao('0000'), '0000', nome);
+        const fornecedor = 'Fornecedor de teste';
+        for (const edicao of [undefined, '  Comercial <A&B> Óleo  ', '', '   ', undefined]) {
+            await conferirEntregaCompra(botao('0001'), '0001', 'Ferramenta 1', undefined, { fornecedor, edicao });
+        }
+        await conferirEntregaCompra(botao('0002'), '0002', 'Ferramenta 2', undefined, { edicao: 'Fornecedor avulso' });
+        await conferirEntregaCompra(botao('0003'), '0003', 'Ferramenta 3');
+        assert.deepEqual(await run('DB.lerInventario(true)'), antes);
         await call('Emulation.clearDeviceMetricsOverride');
 
         for (const campo of ['codigo', 'nome', 'qtd_atual', 'qtd_minima']) {
@@ -784,11 +800,11 @@ try {
             const anterior = await run('DB.lerInventario()');
             pwaRelease = 'pastilha-current';
             await run('navigator.serviceWorker.getRegistration().then(r => r.update()).then(() => true)');
-            await waitFor('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)', 'PWA 1.31 aguarda fechar abas');
+            await waitFor('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)', 'PWA 1.32 aguarda fechar abas');
             assert.equal(await run('abrirBanco().then(db => db.version)'), 5);
             await call('Page.navigate', { url: host + 'qa-fixture' });
-            await waitFor(`caches.keys().then(ks => ks.includes('yamaguchi:${escopo}:1.31') && !ks.includes('yamaguchi:${escopo}:1.14'))`,
-                'PWA 1.31 ativa e cache antigo removido');
+            await waitFor(`caches.keys().then(ks => ks.includes('yamaguchi:${escopo}:1.32') && !ks.includes('yamaguchi:${escopo}:1.14'))`,
+                'PWA 1.32 ativa e cache antigo removido');
             await call('Network.enable');
             await call('Network.emulateNetworkConditions', {
                 offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0,
@@ -799,9 +815,10 @@ try {
             assert.equal(await run('abrirBanco().then(db => db.version)'), 6);
             assert.deepEqual(await run('DB.lerInventario()'), anterior);
             const critico = anterior.ferramentas.find(f => f.qtd_atual <= f.qtd_minima);
-            await conferirEntregaCompra(`.alerta-estoque button[aria-label="Gerar solicitação para ${critico.codigo}"]`, critico.codigo, critico.nome, 12);
+            await conferirEntregaCompra(`.alerta-estoque button[aria-label="Gerar solicitação para ${critico.codigo}"]`,
+                critico.codigo, critico.nome, 12, { fornecedor: critico.fornecedor?.trim() ?? '' });
             assert.deepEqual(await run('DB.lerInventario()'), anterior);
-            console.log('PASS pacote real PWA 1.14 → 1.31: espera, ativação, migração v5 → v6 e backup offline da base');
+            console.log('PASS pacote real PWA 1.14 → 1.32: espera, ativação, migração v5 → v6 e backup offline da base');
         }
         if (arquivoOffline) {
             await call('Network.enable');

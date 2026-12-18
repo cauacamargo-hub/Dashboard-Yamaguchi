@@ -34,6 +34,7 @@ export async function testarSolicitacoesFaltantes({ run, call, click, set, text,
     await click(`${primeiro} button[aria-label^="Abrir para Compras"]`);
     assert.match(await text('#solicitacao-compra-texto'), /QA-FALTA-01\nQuantidade solicitada: 6[\s\S]*Máquina: CNC 4/);
     assert.equal(await run('document.getElementById("solicitacao-compra-edicao").hidden'), true);
+    assert.equal(await run('document.getElementById("solicitacao-compra-fornecedor").getClientRects().length'), 0);
     await run(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
         writeText: async texto => { window.solicitacaoCopiada = texto; },
     }}); window.print = () => { window.solicitacaoImpressa = true; };`);
